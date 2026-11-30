@@ -591,3 +591,355 @@ export function recommend_quality(diag) {
 
   return "low";
 }
+
+function round1(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value * 10) / 10
+    : null;
+}
+
+function format_err(err) {
+  if (!err) return "error";
+  let name = err && typeof err.name === "string" ? err.name : "";
+  let message = err && typeof err.message === "string" ? err.message : String(err);
+  return name && !message.startsWith(name) ? `${name}: ${message}` : message;
+}
+
+// Probe gyroscope / accelerometer / DeviceOrientation / DeviceMotion support
+// and live event delivery. Designed to determine empirically whether Discord's
+// mobile WebView/iframe allows motion sensors on Android and iOS.
+//
+// When request_permission is true, DeviceOrientationEvent.requestPermission()
+// and DeviceMotionEvent.requestPermission() are invoked synchronously before
+// the first await so iOS user-gesture requirements are preserved.
+// Always fail-open: never throws and always cleans up listeners and sensors.
+export async function probe_motion_sensors({
+  global_scope,
+  trigger = "load",
+  request_permission = false,
+  timeout_ms = 1500,
+  set_timeout,
+  clear_timeout,
+} = {}) {
+  let scope = global_scope || (typeof globalThis !== "undefined" ? globalThis : {});
+  let nav = scope.navigator || {};
+  let doc = scope.document || null;
+  let schedule_timeout =
+    typeof set_timeout === "function"
+      ? set_timeout
+      : typeof scope.setTimeout === "function"
+        ? scope.setTimeout.bind(scope)
+        : setTimeout;
+  let cancel_timeout =
+    typeof clear_timeout === "function"
+      ? clear_timeout
+      : typeof scope.clearTimeout === "function"
+        ? scope.clearTimeout.bind(scope)
+        : clearTimeout;
+
+  let orientation_ctor = scope.DeviceOrientationEvent;
+  let motion_ctor = scope.DeviceMotionEvent;
+  let has_orientation_req = Boolean(
+    orientation_ctor && typeof orientation_ctor.requestPermission === "function"
+  );
+  let has_motion_req = Boolean(
+    motion_ctor && typeof motion_ctor.requestPermission === "function"
+  );
+
+  // Kick off iOS permission prompts synchronously inside the caller's gesture
+  // stack before any await yields to the microtask queue.
+  let orientation_req_promise = null;
+  let orientation_req_sync_error = null;
+  let motion_req_promise = null;
+  let motion_req_sync_error = null;
+  if (request_permission) {
+    if (has_orientation_req) {
+      try {
+        orientation_req_promise = orientation_ctor.requestPermission();
+      }
+      catch (err) {
+        orientation_req_sync_error = format_err(err);
+      }
+    }
+    if (has_motion_req) {
+      try {
+        motion_req_promise = motion_ctor.requestPermission();
+      }
+      catch (err) {
+        motion_req_sync_error = format_err(err);
+      }
+    }
+  }
+
+  let in_iframe = false;
+  try {
+    in_iframe = Boolean(scope.self && scope.top && scope.self !== scope.top);
+  }
+  catch {
+    in_iframe = true;
+  }
+
+  let screen_orientation = null;
+  try {
+    let so = scope.screen && scope.screen.orientation;
+    if (so) {
+      screen_orientation = {
+        type: typeof so.type === "string" ? so.type : null,
+        angle: typeof so.angle === "number" ? so.angle : null,
+      };
+    }
+    else if (typeof scope.orientation === "number") {
+      screen_orientation = {type: null, angle: scope.orientation};
+    }
+  }
+  catch {}
+
+  let policy_gyroscope = null;
+  let policy_accelerometer = null;
+  try {
+    let policy = (doc && (doc.permissionsPolicy || doc.featurePolicy)) || null;
+    if (policy && typeof policy.allowsFeature === "function") {
+      try {
+        policy_gyroscope = Boolean(policy.allowsFeature("gyroscope"));
+      }
+      catch {}
+      try {
+        policy_accelerometer = Boolean(policy.allowsFeature("accelerometer"));
+      }
+      catch {}
+    }
+  }
+  catch {}
+
+  let result = {
+    trigger,
+    is_secure_context: scope.isSecureContext === true,
+    in_iframe,
+    screen_orientation,
+    has_device_orientation: typeof orientation_ctor !== "undefined",
+    has_device_motion: typeof motion_ctor !== "undefined",
+    has_orientation_request_permission: has_orientation_req,
+    has_motion_request_permission: has_motion_req,
+    has_gyroscope_api: typeof scope.Gyroscope === "function",
+    has_accelerometer_api: typeof scope.Accelerometer === "function",
+    policy_gyroscope,
+    policy_accelerometer,
+    perm_gyroscope: null,
+    perm_accelerometer: null,
+    orientation_permission: orientation_req_sync_error ? `error:${orientation_req_sync_error}` : null,
+    motion_permission: motion_req_sync_error ? `error:${motion_req_sync_error}` : null,
+    orientation_events: 0,
+    orientation_has_values: false,
+    orientation_sample: null,
+    motion_events: 0,
+    accel_has_values: false,
+    gyro_has_values: false,
+    motion_sample: null,
+    gyroscope_api: null,
+    accelerometer_api: null,
+  };
+
+  if (orientation_req_promise) {
+    try {
+      result.orientation_permission = String(await orientation_req_promise);
+    }
+    catch (err) {
+      result.orientation_permission = `error:${format_err(err)}`;
+    }
+  }
+  if (motion_req_promise) {
+    try {
+      result.motion_permission = String(await motion_req_promise);
+    }
+    catch (err) {
+      result.motion_permission = `error:${format_err(err)}`;
+    }
+  }
+
+  try {
+    if (nav.permissions && typeof nav.permissions.query === "function") {
+      for (let [name, field] of [
+        ["gyroscope", "perm_gyroscope"],
+        ["accelerometer", "perm_accelerometer"],
+      ]) {
+        try {
+          let status = await nav.permissions.query({name});
+          result[field] = status && typeof status.state === "string" ? status.state : null;
+        }
+        catch (err) {
+          result[field] = `error:${format_err(err)}`;
+        }
+      }
+    }
+  }
+  catch {}
+
+  let active_sensors = [];
+  let on_generic_settled = null;
+  let probe_generic_sensor = (ctor_name, field) => {
+    let Ctor = scope[ctor_name];
+    if (typeof Ctor !== "function") return;
+    try {
+      let sensor = new Ctor({frequency: 10});
+      let settled = false;
+      let finish = (value) => {
+        if (settled) return;
+        settled = true;
+        result[field] = value;
+        try {
+          if (typeof sensor.stop === "function") sensor.stop();
+        }
+        catch {}
+        if (typeof on_generic_settled === "function") {
+          on_generic_settled();
+        }
+      };
+      if (typeof sensor.addEventListener === "function") {
+        sensor.addEventListener("reading", () => {
+          finish({
+            status: "reading",
+            x: round1(sensor.x),
+            y: round1(sensor.y),
+            z: round1(sensor.z),
+          });
+        });
+        sensor.addEventListener("error", (ev) => {
+          finish({status: "error", error: format_err(ev && ev.error ? ev.error : ev)});
+        });
+      }
+      if (typeof sensor.start === "function") {
+        sensor.start();
+        active_sensors.push({sensor, field});
+      }
+    }
+    catch (err) {
+      result[field] = {status: "construct_error", error: format_err(err)};
+    }
+  };
+
+  probe_generic_sensor("Gyroscope", "gyroscope_api");
+  probe_generic_sensor("Accelerometer", "accelerometer_api");
+
+  let can_listen =
+    typeof scope.addEventListener === "function" &&
+    typeof scope.removeEventListener === "function";
+
+  if (can_listen && (result.has_device_orientation || result.has_device_motion || active_sensors.length > 0)) {
+    await new Promise((resolve) => {
+      let done = false;
+      let timer_id = null;
+
+      let cleanup = () => {
+        if (done) return;
+        done = true;
+        on_generic_settled = null;
+        if (timer_id !== null) {
+          try {
+            cancel_timeout(timer_id);
+          }
+          catch {}
+          timer_id = null;
+        }
+        try {
+          scope.removeEventListener("deviceorientation", on_orientation);
+        }
+        catch {}
+        try {
+          scope.removeEventListener("devicemotion", on_motion);
+        }
+        catch {}
+        for (let entry of active_sensors) {
+          try {
+            if (typeof entry.sensor.stop === "function") entry.sensor.stop();
+          }
+          catch {}
+        }
+        resolve();
+      };
+
+      let maybe_finish_early = () => {
+        let orientation_ready = !result.has_device_orientation || result.orientation_has_values;
+        let motion_ready =
+          !result.has_device_motion || (result.accel_has_values && result.gyro_has_values);
+        let generic_ready = active_sensors.every((entry) => result[entry.field] !== null);
+        if (orientation_ready && motion_ready && generic_ready) {
+          cleanup();
+        }
+      };
+      on_generic_settled = maybe_finish_early;
+
+      let on_orientation = (ev) => {
+        try {
+          result.orientation_events += 1;
+          let alpha = round1(ev && ev.alpha);
+          let beta = round1(ev && ev.beta);
+          let gamma = round1(ev && ev.gamma);
+          if (alpha !== null || beta !== null || gamma !== null) {
+            result.orientation_has_values = true;
+            if (!result.orientation_sample) {
+              result.orientation_sample = {
+                alpha,
+                beta,
+                gamma,
+                absolute: Boolean(ev && ev.absolute),
+              };
+            }
+          }
+          maybe_finish_early();
+        }
+        catch {}
+      };
+
+      let on_motion = (ev) => {
+        try {
+          result.motion_events += 1;
+          let ag = ev && ev.accelerationIncludingGravity;
+          let rr = ev && ev.rotationRate;
+          let ax = round1(ag && ag.x);
+          let ay = round1(ag && ag.y);
+          let az = round1(ag && ag.z);
+          let ra = round1(rr && rr.alpha);
+          let rb = round1(rr && rr.beta);
+          let rg = round1(rr && rr.gamma);
+          if (ax !== null || ay !== null || az !== null) {
+            result.accel_has_values = true;
+          }
+          if (ra !== null || rb !== null || rg !== null) {
+            result.gyro_has_values = true;
+          }
+          if (!result.motion_sample && (result.accel_has_values || result.gyro_has_values)) {
+            result.motion_sample = {
+              accel: {x: ax, y: ay, z: az},
+              rot: {a: ra, b: rb, g: rg},
+              interval: round1(ev && ev.interval),
+            };
+          }
+          maybe_finish_early();
+        }
+        catch {}
+      };
+
+      try {
+        if (result.has_device_orientation) {
+          scope.addEventListener("deviceorientation", on_orientation);
+        }
+        if (result.has_device_motion) {
+          scope.addEventListener("devicemotion", on_motion);
+        }
+      }
+      catch {}
+
+      timer_id = schedule_timeout(cleanup, Math.max(0, timeout_ms));
+    });
+  }
+  else {
+    for (let entry of active_sensors) {
+      try {
+        if (typeof entry.sensor.stop === "function") entry.sensor.stop();
+      }
+      catch {}
+    }
+  }
+
+  return result;
+}

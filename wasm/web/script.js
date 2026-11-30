@@ -16,7 +16,12 @@ import {
   create_participant_avatar_sync,
 } from "/discord-avatars.js";
 import { create_time_trials_bridge } from "/time-trials.js";
-import { init_telemetry, collect_environment_diagnostics, recommend_quality } from "/telemetry.js";
+import {
+  init_telemetry,
+  collect_environment_diagnostics,
+  probe_motion_sensors,
+  recommend_quality,
+} from "/telemetry.js";
 
 let db = null;
 let db_name = "stk_db";
@@ -154,8 +159,45 @@ async function emit_environment_diagnostics() {
       });
       telemetry.flush();
     }
+
+    emit_motion_sensor_probe({trigger: "load", request_permission: false});
   }
   catch {}
+}
+
+let gesture_sensor_probe_started = false;
+
+function emit_motion_sensor_probe({trigger = "load", request_permission = false} = {}) {
+  try {
+    let promise = probe_motion_sensors({
+      global_scope: globalThis,
+      trigger,
+      request_permission,
+    });
+    promise.then((report) => {
+      if (telemetry) {
+        telemetry.record({
+          level: "info",
+          source: "console",
+          message: `[sensor_probe] ${JSON.stringify(report)}`,
+        });
+        telemetry.flush();
+      }
+    }).catch(() => {});
+  }
+  catch {}
+}
+
+function maybe_probe_motion_sensors_on_gesture() {
+  if (gesture_sensor_probe_started) return;
+  let needs_permission =
+    (typeof DeviceOrientationEvent !== "undefined" &&
+      typeof DeviceOrientationEvent.requestPermission === "function") ||
+    (typeof DeviceMotionEvent !== "undefined" &&
+      typeof DeviceMotionEvent.requestPermission === "function");
+  if (!needs_permission) return;
+  gesture_sensor_probe_started = true;
+  emit_motion_sensor_probe({trigger: "user_gesture", request_permission: true});
 }
 
 // Dynamic per-batch metadata: the user agent plus best-effort available-memory
@@ -780,6 +822,9 @@ async function main() {
 }
 
 async function start_game({connect_to_lobby = false, time_trial = null} = {}) {
+  // On iOS/WKWebView, DeviceOrientationEvent.requestPermission() must run
+  // synchronously inside the user-gesture stack (before the first await).
+  maybe_probe_motion_sensors_on_gesture();
   game_started = true;
   start_button.disabled = true;
   for (let btn of quality_buttons) btn.disabled = true;
