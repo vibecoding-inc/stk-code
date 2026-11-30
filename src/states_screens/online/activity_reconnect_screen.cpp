@@ -416,7 +416,7 @@ void ActivityReconnectScreen::onJsReconnectStatus(uint32_t req_id,
     else if (status == "ready")
         m_status_text = _("Game server ready! Rejoining lobby...");
     else
-        m_status_text = StringUtils::utf8ToWide("Connecting (" + status + ")...");
+        m_status_text = _("Connecting (%s)...", StringUtils::utf8ToWide(status));
 
     updateStatusLabel();
 }   // onJsReconnectStatus
@@ -440,7 +440,12 @@ void ActivityReconnectScreen::onJsReconnectDone(uint32_t req_id, bool ok,
 
     m_auto_attempts++;
     if (!error_msg.empty())
-        m_reason = StringUtils::utf8ToWide(error_msg);
+    {
+        if (error_msg == "Discord multiplayer bridge is unavailable.")
+            m_reason = _("Discord multiplayer bridge is unavailable.");
+        else
+            m_reason = StringUtils::utf8ToWide(error_msg);
+    }
     if (m_reason_label)
         m_reason_label->setText(m_reason, false);
 
@@ -476,7 +481,7 @@ void ActivityReconnectScreen::completeLobbyRejoin()
 
     SocketAddress server_addr("10.0.0.1:2759");
     auto server = std::make_shared<UserDefinedServer>(
-        irr::core::stringw(L"Discord Activity Lobby"), server_addr, false);
+        _("Discord Activity Lobby"), server_addr, false);
 
     NetworkingLobby::getInstance()->setJoinedServer(server);
     STKHost::create();

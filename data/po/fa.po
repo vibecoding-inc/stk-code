@@ -6468,3 +6468,219 @@ msgstr ""
 #: supertuxkart.appdata.xml:44
 msgid "SuperTuxKart Team"
 msgstr ""
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/android/multitouch_settings.stkgui
+#. I18N: In the multitouch settings screen
+msgid "Horizon roll"
+msgstr "چرخش افق"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "You can change this anytime in the pause menu."
+msgstr "هر زمان می‌توانید این را در منوی توقف تغییر دهید."
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "Select your preferred keyboard layout"
+msgstr "چیدمان صفحه‌کلید دلخواه خود را انتخاب کنید"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "Default STK"
+msgstr "پیش‌فرض STK"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "WASD"
+msgstr "WASD"
+
+#. I18N: data/gui/dialogs/online/network_ingame_dialog.stkgui
+#. I18N: Race paused button
+#. I18N: data/gui/dialogs/race_paused_dialog.stkgui
+#. I18N: Race paused button
+#: src/states_screens/dialogs/race_paused_dialog.cpp:689
+msgid "Keys: Default"
+msgstr "کلیدها: پیش‌فرض"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:683
+msgid "Keys: WASD"
+msgstr "کلیدها: WASD"
+
+#. I18N: data/gui/dialogs/online/server_configuration_dialog.stkgui
+#. I18N: In the server configuration screen
+msgid "AI Karts"
+msgstr "ماشین‌های هوش مصنوعی"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Connection Lost"
+msgstr "اتصال قطع شد"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reconnect Now"
+msgstr "اتصال مجدد اکنون"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reload Activity"
+msgstr "بارگذاری مجدد فعالیت"
+
+#. I18N: data/gui/screens/online/networking_lobby.stkgui
+#. I18N: In the network lobby
+msgid "Invite"
+msgstr "دعوت"
+
+#. I18N: Default server name shown for the Discord Activity multiplayer lobby
+#: src/main.cpp:1491
+#: src/states_screens/online/activity_reconnect_screen.cpp:484
+msgid "Discord Activity Lobby"
+msgstr "لابی فعالیت Discord"
+
+#. I18N: Server name shown in the LAN list for a Discord Activity room
+#: src/network/servers_manager.cpp:245 src/network/servers_manager.cpp:375
+msgid "Discord Activity Room"
+msgstr "اتاق فعالیت Discord"
+
+#: src/main.cpp:2669
+msgid "Discord Activity session was not initialized. Please reload the Activity."
+msgstr "نشست فعالیت Discord راه‌اندازی نشد. لطفاً فعالیت را دوباره بارگذاری کنید."
+
+#. I18N: Display when a player is allow to control the server
+#: src/network/protocols/client_lobby.cpp:938
+msgid "You are now the server owner."
+msgstr "اکنون شما مالک سرور هستید."
+
+#: src/online/wasm_time_trial_bridge.cpp:322
+#: src/online/wasm_time_trial_bridge.cpp:331
+#, c-format
+msgid "%s (PB)"
+msgstr "%s (PB)"
+
+#: src/online/wasm_time_trial_bridge.cpp:370
+#, c-format
+msgid "Racing against %d ghost"
+msgid_plural "Racing against %d ghosts"
+msgstr[0] "مسابقه با %d شبح"
+msgstr[1] "مسابقه با %d شبح"
+
+#: src/online/wasm_time_trial_bridge.cpp:456
+msgid "Loading latest ghosts..."
+msgstr "در حال بارگذاری جدیدترین اشباح..."
+
+#: src/online/wasm_time_trial_bridge.cpp:526
+msgid "Could not upload Time Trial result."
+msgstr "نتیجه مسابقه زمانی بارگذاری نشد."
+
+#: src/online/wasm_time_trial_bridge.cpp:542
+#, c-format
+msgid "New 1st Place! (#1 of %d)"
+msgstr "رتبه اول جدید! (#1 از %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:547
+#, c-format
+msgid "New Personal Best! (#%d of %d)"
+msgstr "رکورد شخصی جدید! (#%d از %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:552
+#, c-format
+msgid "Time Trial rank: #%d of %d"
+msgstr "رتبه مسابقه زمانی: #%d از %d"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:80
+msgid "WASD: Drive  |  Space: Item  |  Q: Nitro  |  E: Look back  |  Shift: Drift"
+msgstr "WASD: رانندگی  |  Space: آیتم  |  Q: نیترو  |  E: نگاه به عقب  |  Shift: دریفت"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:86
+msgid "Arrows: Drive  |  Space: Item  |  N: Nitro  |  V: Drift  |  B: Look back"
+msgstr "جهت‌ها: رانندگی  |  Space: آیتم  |  N: نیترو  |  V: دریفت  |  B: نگاه به عقب"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:170
+#: src/states_screens/race_result_gui.cpp:345
+msgid "Change Kart"
+msgstr "تغییر ماشین"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:105
+#: src/states_screens/online/activity_reconnect_screen.cpp:121
+msgid "Lost connection to the Activity server."
+msgstr "اتصال به سرور فعالیت قطع شد."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:251
+msgid "An unexpected navigation error occurred. Please reload the Activity."
+msgstr "یک خطای غیرمنتظره در پیمایش رخ داد. لطفاً فعالیت را دوباره بارگذاری کنید."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:281
+msgid "Reconnecting to your Discord Activity lobby..."
+msgstr "در حال اتصال مجدد به لابی فعالیت Discord..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Activity Error"
+msgstr "خطای فعالیت"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:325
+msgid "Press Reload Activity to restart."
+msgstr "برای راه‌اندازی مجدد، «بارگذاری مجدد فعالیت» را بزنید."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:341
+msgid "Press Reconnect Now to try joining again."
+msgstr "برای تلاش مجدد جهت پیوستن، «اتصال مجدد اکنون» را بزنید."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:364
+#, c-format
+msgid "Reconnecting automatically in %d second..."
+msgid_plural "Reconnecting automatically in %d seconds..."
+msgstr[0] "اتصال مجدد خودکار در %d ثانیه..."
+msgstr[1] "اتصال مجدد خودکار در %d ثانیه..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:383
+#: src/states_screens/online/activity_reconnect_screen.cpp:409
+msgid "Connecting to multiplayer gateway..."
+msgstr "در حال اتصال به درگاه چندنفره..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:411
+msgid "Authenticating with Discord..."
+msgstr "در حال احراز هویت با Discord..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:413
+msgid "Starting game server for this Activity..."
+msgstr "در حال راه‌اندازی سرور بازی برای این فعالیت..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:415
+msgid "Waiting for Activity game server to start..."
+msgstr "در انتظار شروع سرور بازی فعالیت..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:417
+msgid "Game server ready! Rejoining lobby..."
+msgstr "سرور بازی آماده است! در حال بازگشت به لابی..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:419
+#, c-format
+msgid "Connecting (%s)..."
+msgstr "در حال اتصال (%s)..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:445
+msgid "Discord multiplayer bridge is unavailable."
+msgstr "پل چندنفره Discord در دسترس نیست."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:462
+msgid "Automatic reconnect paused. Press Reconnect Now or Reload Activity."
+msgstr "اتصال مجدد خودکار متوقف شد. «اتصال مجدد اکنون» یا «بارگذاری مجدد فعالیت» را بزنید."
+
+#: src/states_screens/online/network_kart_selection.cpp:96
+msgid "Lost connection to server while returning to lobby."
+msgstr "هنگام بازگشت به لابی، اتصال به سرور قطع شد."
+
+#. I18N: Suffix shown next to the lobby host's name when an avatar replaces the crown icon
+#: src/states_screens/online/networking_lobby.cpp:819
+#, c-format
+msgid "%s [Host]"
+msgstr "%s [میزبان]"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Share"
+msgstr "اشتراک‌گذاری"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Save PNG"
+msgstr "ذخیره PNG"

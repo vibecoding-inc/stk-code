@@ -6510,3 +6510,227 @@ msgstr "إذا كنت بحاجة إلى مزيد من الاستقرار، فك�
 #: supertuxkart.appdata.xml:44
 msgid "SuperTuxKart Team"
 msgstr "فريق سوبر تكس كارت"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/android/multitouch_settings.stkgui
+#. I18N: In the multitouch settings screen
+msgid "Horizon roll"
+msgstr "إمالة الأفق"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "You can change this anytime in the pause menu."
+msgstr "يمكنك تغيير هذا في أي وقت من قائمة الإيقاف المؤقت."
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "Select your preferred keyboard layout"
+msgstr "اختر تخطيط لوحة المفاتيح المفضّل لديك"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "Default STK"
+msgstr "STK الافتراضي"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "WASD"
+msgstr "WASD"
+
+#. I18N: data/gui/dialogs/online/network_ingame_dialog.stkgui
+#. I18N: Race paused button
+#. I18N: data/gui/dialogs/race_paused_dialog.stkgui
+#. I18N: Race paused button
+#: src/states_screens/dialogs/race_paused_dialog.cpp:689
+msgid "Keys: Default"
+msgstr "المفاتيح: افتراضي"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:683
+msgid "Keys: WASD"
+msgstr "المفاتيح: WASD"
+
+#. I18N: data/gui/dialogs/online/server_configuration_dialog.stkgui
+#. I18N: In the server configuration screen
+msgid "AI Karts"
+msgstr "عربات الذكاء الاصطناعي"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Connection Lost"
+msgstr "فُقد الاتصال"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reconnect Now"
+msgstr "إعادة الاتصال الآن"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reload Activity"
+msgstr "إعادة تحميل النشاط"
+
+#. I18N: data/gui/screens/online/networking_lobby.stkgui
+#. I18N: In the network lobby
+msgid "Invite"
+msgstr "دعوة"
+
+#. I18N: Default server name shown for the Discord Activity multiplayer lobby
+#: src/main.cpp:1491
+#: src/states_screens/online/activity_reconnect_screen.cpp:484
+msgid "Discord Activity Lobby"
+msgstr "ردهة نشاط Discord"
+
+#. I18N: Server name shown in the LAN list for a Discord Activity room
+#: src/network/servers_manager.cpp:245 src/network/servers_manager.cpp:375
+msgid "Discord Activity Room"
+msgstr "غرفة نشاط Discord"
+
+#: src/main.cpp:2669
+msgid "Discord Activity session was not initialized. Please reload the Activity."
+msgstr "لم يتم تهيئة جلسة نشاط Discord. يُرجى إعادة تحميل النشاط."
+
+#. I18N: Display when a player is allow to control the server
+#: src/network/protocols/client_lobby.cpp:938
+msgid "You are now the server owner."
+msgstr "أنت الآن مدير الخادم."
+
+#: src/online/wasm_time_trial_bridge.cpp:322
+#: src/online/wasm_time_trial_bridge.cpp:331
+#, c-format
+msgid "%s (PB)"
+msgstr "%s (أفضل رقم)"
+
+#: src/online/wasm_time_trial_bridge.cpp:370
+#, c-format
+msgid "Racing against %d ghost"
+msgid_plural "Racing against %d ghosts"
+msgstr[0] "السباق ضد %d شبح"
+msgstr[1] "السباق ضد شبح واحد (%d)"
+msgstr[2] "السباق ضد شبحين (%d)"
+msgstr[3] "السباق ضد %d أشباح"
+msgstr[4] "السباق ضد %d شبحاً"
+msgstr[5] "السباق ضد %d شبح"
+
+#: src/online/wasm_time_trial_bridge.cpp:456
+msgid "Loading latest ghosts..."
+msgstr "جارٍ تحميل أحدث الأشباح..."
+
+#: src/online/wasm_time_trial_bridge.cpp:526
+msgid "Could not upload Time Trial result."
+msgstr "تعذّر رفع نتيجة سباق ضدّ الوقت."
+
+#: src/online/wasm_time_trial_bridge.cpp:542
+#, c-format
+msgid "New 1st Place! (#1 of %d)"
+msgstr "مركز أول جديد! (#1 من %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:547
+#, c-format
+msgid "New Personal Best! (#%d of %d)"
+msgstr "أفضل رقم شخصي جديد! (#%d من %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:552
+#, c-format
+msgid "Time Trial rank: #%d of %d"
+msgstr "ترتيب ضدّ الوقت: #%d من %d"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:80
+msgid "WASD: Drive  |  Space: Item  |  Q: Nitro  |  E: Look back  |  Shift: Drift"
+msgstr "WASD: القيادة  |  مسافة: عنصر  |  Q: النيترو  |  E: النظر للخلف  |  Shift: الانزلاق"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:86
+msgid "Arrows: Drive  |  Space: Item  |  N: Nitro  |  V: Drift  |  B: Look back"
+msgstr "الأسهم: القيادة  |  مسافة: عنصر  |  N: النيترو  |  V: الانزلاق  |  B: النظر للخلف"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:170
+#: src/states_screens/race_result_gui.cpp:345
+msgid "Change Kart"
+msgstr "تغيير العربة"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:105
+#: src/states_screens/online/activity_reconnect_screen.cpp:121
+msgid "Lost connection to the Activity server."
+msgstr "فُقد الاتصال بخادم النشاط."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:251
+msgid "An unexpected navigation error occurred. Please reload the Activity."
+msgstr "حدث خطأ غير متوقع في التنقّل. يُرجى إعادة تحميل النشاط."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:281
+msgid "Reconnecting to your Discord Activity lobby..."
+msgstr "جارٍ إعادة الاتصال بردهة نشاط Discord..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Activity Error"
+msgstr "خطأ في النشاط"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:325
+msgid "Press Reload Activity to restart."
+msgstr "اضغط على «إعادة تحميل النشاط» لإعادة التشغيل."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:341
+msgid "Press Reconnect Now to try joining again."
+msgstr "اضغط على «إعادة الاتصال الآن» لمحاولة الانضمام مجدداً."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:364
+#, c-format
+msgid "Reconnecting automatically in %d second..."
+msgid_plural "Reconnecting automatically in %d seconds..."
+msgstr[0] "إعادة الاتصال تلقائياً خلال %d ثانية..."
+msgstr[1] "إعادة الاتصال تلقائياً خلال ثانية واحدة (%d)..."
+msgstr[2] "إعادة الاتصال تلقائياً خلال ثانيتين (%d)..."
+msgstr[3] "إعادة الاتصال تلقائياً خلال %d ثوانٍ..."
+msgstr[4] "إعادة الاتصال تلقائياً خلال %d ثانية..."
+msgstr[5] "إعادة الاتصال تلقائياً خلال %d ثانية..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:383
+#: src/states_screens/online/activity_reconnect_screen.cpp:409
+msgid "Connecting to multiplayer gateway..."
+msgstr "جارٍ الاتصال ببوابة اللعب الجماعي..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:411
+msgid "Authenticating with Discord..."
+msgstr "جارٍ المصادقة مع Discord..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:413
+msgid "Starting game server for this Activity..."
+msgstr "جارٍ تشغيل خادم اللعبة لهذا النشاط..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:415
+msgid "Waiting for Activity game server to start..."
+msgstr "بانتظار بدء تشغيل خادم لعبة النشاط..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:417
+msgid "Game server ready! Rejoining lobby..."
+msgstr "خادم اللعبة جاهز! جارٍ إعادة الانضمام للردهة..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:419
+#, c-format
+msgid "Connecting (%s)..."
+msgstr "جارٍ الاتصال (%s)..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:445
+msgid "Discord multiplayer bridge is unavailable."
+msgstr "جسر اللعب الجماعي لـ Discord غير متاح."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:462
+msgid "Automatic reconnect paused. Press Reconnect Now or Reload Activity."
+msgstr "توقفت إعادة الاتصال التلقائي. اضغط على «إعادة الاتصال الآن» أو «إعادة تحميل النشاط»."
+
+#: src/states_screens/online/network_kart_selection.cpp:96
+msgid "Lost connection to server while returning to lobby."
+msgstr "فُقد الاتصال بالخادم أثناء العودة إلى الردهة."
+
+#. I18N: Suffix shown next to the lobby host's name when an avatar replaces the crown icon
+#: src/states_screens/online/networking_lobby.cpp:819
+#, c-format
+msgid "%s [Host]"
+msgstr "%s [المضيف]"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Share"
+msgstr "مشاركة"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Save PNG"
+msgstr "حفظ PNG"

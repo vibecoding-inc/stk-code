@@ -6475,3 +6475,219 @@ msgstr "Ha nagyobb stabilitásra van szükséged, akkor fontold meg a stabil ver
 #: supertuxkart.appdata.xml:44
 msgid "SuperTuxKart Team"
 msgstr "A SuperTuxKart csapat"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/android/multitouch_settings.stkgui
+#. I18N: In the multitouch settings screen
+msgid "Horizon roll"
+msgstr "Horizont döntése"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "You can change this anytime in the pause menu."
+msgstr "Ezt bármikor megváltoztathatod a szünet menüben."
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "Select your preferred keyboard layout"
+msgstr "Válaszd ki a kívánt billentyűzetkiosztást"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "Default STK"
+msgstr "Alapértelmezett STK"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "WASD"
+msgstr "WASD"
+
+#. I18N: data/gui/dialogs/online/network_ingame_dialog.stkgui
+#. I18N: Race paused button
+#. I18N: data/gui/dialogs/race_paused_dialog.stkgui
+#. I18N: Race paused button
+#: src/states_screens/dialogs/race_paused_dialog.cpp:689
+msgid "Keys: Default"
+msgstr "Gombok: Alapért."
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:683
+msgid "Keys: WASD"
+msgstr "Gombok: WASD"
+
+#. I18N: data/gui/dialogs/online/server_configuration_dialog.stkgui
+#. I18N: In the server configuration screen
+msgid "AI Karts"
+msgstr "Számítógépes gokartok"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Connection Lost"
+msgstr "A kapcsolat megszakadt"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reconnect Now"
+msgstr "Újracsatlakozás most"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reload Activity"
+msgstr "Tevékenység újratöltése"
+
+#. I18N: data/gui/screens/online/networking_lobby.stkgui
+#. I18N: In the network lobby
+msgid "Invite"
+msgstr "Meghívás"
+
+#. I18N: Default server name shown for the Discord Activity multiplayer lobby
+#: src/main.cpp:1491
+#: src/states_screens/online/activity_reconnect_screen.cpp:484
+msgid "Discord Activity Lobby"
+msgstr "Discord Tevékenység váró"
+
+#. I18N: Server name shown in the LAN list for a Discord Activity room
+#: src/network/servers_manager.cpp:245 src/network/servers_manager.cpp:375
+msgid "Discord Activity Room"
+msgstr "Discord Tevékenység szoba"
+
+#: src/main.cpp:2669
+msgid "Discord Activity session was not initialized. Please reload the Activity."
+msgstr "A Discord Tevékenység munkamenet nem indult el. Kérlek, töltsd újra a Tevékenységet."
+
+#. I18N: Display when a player is allow to control the server
+#: src/network/protocols/client_lobby.cpp:938
+msgid "You are now the server owner."
+msgstr "Most te vagy a kiszolgáló tulajdonosa."
+
+#: src/online/wasm_time_trial_bridge.cpp:322
+#: src/online/wasm_time_trial_bridge.cpp:331
+#, c-format
+msgid "%s (PB)"
+msgstr "%s (Egyéni)"
+
+#: src/online/wasm_time_trial_bridge.cpp:370
+#, c-format
+msgid "Racing against %d ghost"
+msgid_plural "Racing against %d ghosts"
+msgstr[0] "%d szellem ellen versenyzel"
+msgstr[1] "%d szellem ellen versenyzel"
+
+#: src/online/wasm_time_trial_bridge.cpp:456
+msgid "Loading latest ghosts..."
+msgstr "Legújabb szellemek betöltése..."
+
+#: src/online/wasm_time_trial_bridge.cpp:526
+msgid "Could not upload Time Trial result."
+msgstr "Nem sikerült feltölteni az időfutam eredményét."
+
+#: src/online/wasm_time_trial_bridge.cpp:542
+#, c-format
+msgid "New 1st Place! (#1 of %d)"
+msgstr "Új 1. hely! (#1 / %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:547
+#, c-format
+msgid "New Personal Best! (#%d of %d)"
+msgstr "Új egyéni rekord! (#%d / %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:552
+#, c-format
+msgid "Time Trial rank: #%d of %d"
+msgstr "Időfutam helyezés: #%d / %d"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:80
+msgid "WASD: Drive  |  Space: Item  |  Q: Nitro  |  E: Look back  |  Shift: Drift"
+msgstr "WASD: Vezetés  |  Szóköz: Tárgy  |  Q: Nitró  |  E: Hátranézés  |  Shift: Farolás"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:86
+msgid "Arrows: Drive  |  Space: Item  |  N: Nitro  |  V: Drift  |  B: Look back"
+msgstr "Nyilak: Vezetés  |  Szóköz: Tárgy  |  N: Nitró  |  V: Farolás  |  B: Hátranézés"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:170
+#: src/states_screens/race_result_gui.cpp:345
+msgid "Change Kart"
+msgstr "Gokart váltása"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:105
+#: src/states_screens/online/activity_reconnect_screen.cpp:121
+msgid "Lost connection to the Activity server."
+msgstr "Megszakadt a kapcsolat a Tevékenység kiszolgálójával."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:251
+msgid "An unexpected navigation error occurred. Please reload the Activity."
+msgstr "Váratlan navigációs hiba történt. Kérlek, töltsd újra a Tevékenységet."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:281
+msgid "Reconnecting to your Discord Activity lobby..."
+msgstr "Újracsatlakozás a Discord Tevékenység várójához..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Activity Error"
+msgstr "Tevékenységi hiba"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:325
+msgid "Press Reload Activity to restart."
+msgstr "Nyomd meg a Tevékenység újratöltése gombot az újraindításhoz."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:341
+msgid "Press Reconnect Now to try joining again."
+msgstr "Nyomd meg az Újracsatlakozás most gombot az ismételt csatlakozáshoz."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:364
+#, c-format
+msgid "Reconnecting automatically in %d second..."
+msgid_plural "Reconnecting automatically in %d seconds..."
+msgstr[0] "Automatikus újracsatlakozás %d másodperc múlva..."
+msgstr[1] "Automatikus újracsatlakozás %d másodperc múlva..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:383
+#: src/states_screens/online/activity_reconnect_screen.cpp:409
+msgid "Connecting to multiplayer gateway..."
+msgstr "Kapcsolódás a többszemélyes átjáróhoz..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:411
+msgid "Authenticating with Discord..."
+msgstr "Hitelesítés a Discorddal..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:413
+msgid "Starting game server for this Activity..."
+msgstr "Játékkiszolgáló indítása ehhez a Tevékenységhez..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:415
+msgid "Waiting for Activity game server to start..."
+msgstr "Várakozás a Tevékenység játékkiszolgálójának indulására..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:417
+msgid "Game server ready! Rejoining lobby..."
+msgstr "A játékkiszolgáló készen áll! Visszacsatlakozás a váróba..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:419
+#, c-format
+msgid "Connecting (%s)..."
+msgstr "Kapcsolódás (%s)..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:445
+msgid "Discord multiplayer bridge is unavailable."
+msgstr "A Discord többszemélyes híd nem érhető el."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:462
+msgid "Automatic reconnect paused. Press Reconnect Now or Reload Activity."
+msgstr "Az automatikus újracsatlakozás szünetel. Nyomd meg az Újracsatlakozás most vagy a Tevékenység újratöltése gombot."
+
+#: src/states_screens/online/network_kart_selection.cpp:96
+msgid "Lost connection to server while returning to lobby."
+msgstr "Megszakadt a kapcsolat a kiszolgálóval a váróba való visszatérés közben."
+
+#. I18N: Suffix shown next to the lobby host's name when an avatar replaces the crown icon
+#: src/states_screens/online/networking_lobby.cpp:819
+#, c-format
+msgid "%s [Host]"
+msgstr "%s [Host]"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Share"
+msgstr "Megosztás"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Save PNG"
+msgstr "PNG mentése"

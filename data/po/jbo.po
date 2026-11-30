@@ -6458,3 +6458,217 @@ msgstr ""
 #: supertuxkart.appdata.xml:44
 msgid "SuperTuxKart Team"
 msgstr ""
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/android/multitouch_settings.stkgui
+#. I18N: In the multitouch settings screen
+msgid "Horizon roll"
+msgstr "lo terdi korbi carna"
+
+#. I18N: data/gui/dialogs/android/init_android.stkgui
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "You can change this anytime in the pause menu."
+msgstr ".i do kakne lo nu galfi ti ca ro temci vi lo denpa liste"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+msgid "Select your preferred keyboard layout"
+msgstr ".i ko cuxna lo selnelci lerbatkyta'o stura"
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "Default STK"
+msgstr "fadni la'o gy.STK.gy."
+
+#. I18N: data/gui/dialogs/init_keyboard_dialog.stkgui
+#. I18N: Keyboard layout
+msgid "WASD"
+msgstr "WASD"
+
+#. I18N: data/gui/dialogs/online/network_ingame_dialog.stkgui
+#. I18N: Race paused button
+#. I18N: data/gui/dialogs/race_paused_dialog.stkgui
+#. I18N: Race paused button
+#: src/states_screens/dialogs/race_paused_dialog.cpp:689
+msgid "Keys: Default"
+msgstr "batke: fadni"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:683
+msgid "Keys: WASD"
+msgstr "batke: WASD"
+
+#. I18N: data/gui/dialogs/online/server_configuration_dialog.stkgui
+#. I18N: In the server configuration screen
+msgid "AI Karts"
+msgstr "lo runmenli karce"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Connection Lost"
+msgstr "lo nu samjo'e cu sisti"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reconnect Now"
+msgstr "ca krefu samjongau"
+
+#. I18N: data/gui/screens/online/activity_reconnect.stkgui
+#. I18N: In activity reconnect screen
+msgid "Reload Activity"
+msgstr "krefu cfagau lo kelci nunzukte"
+
+#. I18N: data/gui/screens/online/networking_lobby.stkgui
+#. I18N: In the network lobby
+msgid "Invite"
+msgstr "vitkycpe"
+
+#. I18N: Default server name shown for the Discord Activity multiplayer lobby
+#: src/main.cpp:1491
+#: src/states_screens/online/activity_reconnect_screen.cpp:484
+msgid "Discord Activity Lobby"
+msgstr "lo la'o gy.Discord.gy. kelci denpa kumfa"
+
+#. I18N: Server name shown in the LAN list for a Discord Activity room
+#: src/network/servers_manager.cpp:245 src/network/servers_manager.cpp:375
+msgid "Discord Activity Room"
+msgstr "lo la'o gy.Discord.gy. kelci kumfa"
+
+#: src/main.cpp:2669
+msgid "Discord Activity session was not initialized. Please reload the Activity."
+msgstr ".i lo la'o gy.Discord.gy. kelci nunzukte pu na cfari .i ko krefu cfagau lo kelci nunzukte"
+
+#. I18N: Display when a player is allow to control the server
+#: src/network/protocols/client_lobby.cpp:938
+msgid "You are now the server owner."
+msgstr ".i do ca ponse lo samtcise'u"
+
+#: src/online/wasm_time_trial_bridge.cpp:322
+#: src/online/wasm_time_trial_bridge.cpp:331
+#, c-format
+msgid "%s (PB)"
+msgstr "%s (xagrai)"
+
+#: src/online/wasm_time_trial_bridge.cpp:370
+#, c-format
+msgid "Racing against %d ghost"
+msgid_plural "Racing against %d ghosts"
+msgstr[0] ".i ca'o jivna lo %d pruxi"
+
+#: src/online/wasm_time_trial_bridge.cpp:456
+msgid "Loading latest ghosts..."
+msgstr ".i ca'o cpacu lo jibni pruxi..."
+
+#: src/online/wasm_time_trial_bridge.cpp:526
+msgid "Could not upload Time Trial result."
+msgstr ".i na kakne lo nu benji lo temci jivna jalge"
+
+#: src/online/wasm_time_trial_bridge.cpp:542
+#, c-format
+msgid "New 1st Place! (#1 of %d)"
+msgstr ".i cnino pa moi (#1 fi lo %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:547
+#, c-format
+msgid "New Personal Best! (#%d of %d)"
+msgstr ".i cnino sevzi xagrai (#%d fi lo %d)"
+
+#: src/online/wasm_time_trial_bridge.cpp:552
+#, c-format
+msgid "Time Trial rank: #%d of %d"
+msgstr "lo temci jivna porsi: #%d fi lo %d"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:80
+msgid "WASD: Drive  |  Space: Item  |  Q: Nitro  |  E: Look back  |  Shift: Drift"
+msgstr "WASD: karcykla  |  canlu: cecla  |  Q: nitro  |  E: ti'a catlu  |  Shift: sakli"
+
+#: src/states_screens/dialogs/init_keyboard_dialog.cpp:86
+msgid "Arrows: Drive  |  Space: Item  |  N: Nitro  |  V: Drift  |  B: Look back"
+msgstr "farna: karcykla  |  canlu: cecla  |  N: nitro  |  V: sakli  |  B: ti'a catlu"
+
+#: src/states_screens/dialogs/race_paused_dialog.cpp:170
+#: src/states_screens/race_result_gui.cpp:345
+msgid "Change Kart"
+msgstr "galfi lo karce"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:105
+#: src/states_screens/online/activity_reconnect_screen.cpp:121
+msgid "Lost connection to the Activity server."
+msgstr ".i lo nu samjo'e lo nunzukte samtcise'u cu sisti"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:251
+msgid "An unexpected navigation error occurred. Please reload the Activity."
+msgstr ".i lo na'e kanpe litru srera pu fasnu .i ko krefu cfagau lo kelci nunzukte"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:281
+msgid "Reconnecting to your Discord Activity lobby..."
+msgstr ".i ca'o krefu samjongau fi lo do la'o gy.Discord.gy. kelci denpa kumfa..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:305
+msgid "Activity Error"
+msgstr "lo nunzukte srera"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:325
+msgid "Press Reload Activity to restart."
+msgstr ".i ko catke lo batke be lo nu krefu cfagau tezu'e lo nu krefu cfari"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:341
+msgid "Press Reconnect Now to try joining again."
+msgstr ".i ko catke lo batke be lo nu ca krefu samjongau tezu'e lo nu troci lo nu krefu kansa"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:364
+#, c-format
+msgid "Reconnecting automatically in %d second..."
+msgid_plural "Reconnecting automatically in %d seconds..."
+msgstr[0] ".i ba zi lo %d snidu cu zmiku krefu samjongau..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:383
+#: src/states_screens/online/activity_reconnect_screen.cpp:409
+msgid "Connecting to multiplayer gateway..."
+msgstr ".i ca'o samjongau fi lo so'i jivna vorme..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:411
+msgid "Authenticating with Discord..."
+msgstr ".i ca'o jaspu cipra fi la'o gy.Discord.gy...."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:413
+msgid "Starting game server for this Activity..."
+msgstr ".i ca'o cfagau lo kelci samtcise'u pe ti noi nunzukte..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:415
+msgid "Waiting for Activity game server to start..."
+msgstr ".i ca'o denpa lo nu lo nunzukte kelci samtcise'u cu cfari..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:417
+msgid "Game server ready! Rejoining lobby..."
+msgstr ".i lo kelci samtcise'u cu bredi .i ca'o krefu kansa lo denpa kumfa..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:419
+#, c-format
+msgid "Connecting (%s)..."
+msgstr ".i ca'o samjongau (%s)..."
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:445
+msgid "Discord multiplayer bridge is unavailable."
+msgstr ".i lo la'o gy.Discord.gy. so'i jivna kriko cu na se pilno kakne"
+
+#: src/states_screens/online/activity_reconnect_screen.cpp:462
+msgid "Automatic reconnect paused. Press Reconnect Now or Reload Activity."
+msgstr ".i lo zmiku krefu samjongau cu denpa .i ko catke lo nu ca krefu samjongau ja lo nu krefu cfagau"
+
+#: src/states_screens/online/network_kart_selection.cpp:96
+msgid "Lost connection to server while returning to lobby."
+msgstr ".i lo nu samjo'e lo samtcise'u cu sisti ca lo nu xruti fi lo denpa kumfa"
+
+#. I18N: Suffix shown next to the lobby host's name when an avatar replaces the crown icon
+#: src/states_screens/online/networking_lobby.cpp:819
+#, c-format
+msgid "%s [Host]"
+msgstr "%s [jatna]"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Share"
+msgstr "gubgau"
+
+#: src/states_screens/race_result_gui.cpp:465
+msgid "Save PNG"
+msgstr "rejgau lo PNG"

@@ -316,13 +316,20 @@ void WasmTimeTrialBridge::startChallengeRace()
                 DiscordAvatarManager::get()->registerUser(uid, name, avatar);
                 std::string controller_name = "<@" + uid + ">";
                 if (is_self)
-                    controller_name += " (PB)";
+                {
+                    // I18N: Label appended to the player's own Personal Best ghost kart (%s is player name)
+                    controller_name = StringUtils::wideToUtf8(
+                        _("%s (PB)", StringUtils::utf8ToWide(controller_name)));
+                }
                 DiscordAvatarManager::get()->registerReplayControllerName(
                     path, controller_name);
             }
             else if (!name.empty())
             {
-                std::string controller_name = is_self ? (name + " (PB)") : name;
+                std::string controller_name = is_self
+                    ? StringUtils::wideToUtf8(
+                        _("%s (PB)", StringUtils::utf8ToWide(name)))
+                    : name;
                 DiscordAvatarManager::get()->registerReplayControllerName(
                     path, controller_name);
             }
@@ -356,14 +363,13 @@ void WasmTimeTrialBridge::startChallengeRace()
 
     RaceManager::get()->startSingleRace(m_track, m_laps, false);
 
-    if (active_indices.size() == 1)
+    if (!active_indices.empty())
     {
-        MessageQueue::add(MessageQueue::MT_GENERIC, _("Racing against 1 ghost"));
-    }
-    else if (active_indices.size() > 1)
-    {
+        // I18N: Notification shown at the start of a Time Trial race with ghost karts
         MessageQueue::add(MessageQueue::MT_GENERIC,
-                          _("Racing against %u ghosts", (unsigned)active_indices.size()));
+                          _P("Racing against %d ghost",
+                             "Racing against %d ghosts",
+                             (int)active_indices.size()));
     }
 #endif
 }   // startChallengeRace

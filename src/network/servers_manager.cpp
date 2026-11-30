@@ -241,7 +241,8 @@ std::shared_ptr<ServerList> ServersManager::getLANRefreshRequest() const
             {
                 auto server = std::make_shared<Server>(
                     /*server_id*/0,
-                    irr::core::stringw(L"Discord Activity Room"),
+                    // I18N: Server name shown in the LAN list for a Discord Activity room
+                    _("Discord Activity Room"),
                     /*max_players*/16,
                     /*current_players*/0,
                     /*difficulty*/1,
@@ -370,7 +371,8 @@ std::shared_ptr<ServerList> ServersManager::getLANRefreshRequest() const
     {
         auto server = std::make_shared<Server>(
             /*server_id*/0,
-            irr::core::stringw(L"Discord Activity Room"),
+            // I18N: Server name shown in the LAN list for a Discord Activity room
+            _("Discord Activity Room"),
             /*max_players*/16,
             /*current_players*/0,
             /*difficulty*/1,

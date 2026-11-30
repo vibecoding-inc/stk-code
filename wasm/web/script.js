@@ -529,6 +529,74 @@ async function apply_gui_overlay(url, fs_path) {
   log_lifecycle("gui_overlay_applied", {url, file_count: written});
 }
 
+async function apply_po_overlay(url, version_url, fs_path) {
+  let po_version = null;
+  try {
+    let ver_resp = await fetch(version_url, { cache: "no-cache" });
+    if (ver_resp.status === 404) {
+      return;
+    }
+    if (ver_resp.ok) {
+      po_version = (await ver_resp.text()).trim() || null;
+    }
+  }
+  catch {
+    return;
+  }
+
+  let compressed = null;
+  let cached = false;
+  if (po_version && await check_db("/po_version") && (await read_db("/po_version")) === po_version && await check_db(url)) {
+    compressed = await read_db(url);
+    cached = true;
+  }
+
+  if (!(compressed instanceof Uint8Array)) {
+    let response = await fetch(url, { cache: "no-cache" });
+    if (response.status === 404) {
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(`Failed to fetch PO overlay (${response.status})`);
+    }
+    compressed = new Uint8Array(await response.arrayBuffer());
+    cached = false;
+    if (po_version) {
+      try {
+        await write_db(url, compressed);
+        await write_db("/po_version", po_version);
+      }
+      catch {}
+    }
+  }
+
+  let decompressed = pako.inflate(compressed);
+  let files = await jsUntar(decompressed.buffer);
+  try {
+    FS.mkdir(fs_path + "/po");
+  }
+  catch {}
+  let written = 0;
+  for (let file of files) {
+    let relative_path = file.name.startsWith("./")
+      ? file.name.substring(1)
+      : (file.name.startsWith("/") ? file.name : "/" + file.name);
+    let out_path = fs_path + relative_path;
+    if (out_path.endsWith("/")) {
+      try {
+        FS.mkdir(out_path.replace(/\/+$/, ""));
+      }
+      catch {}
+    }
+    else {
+      FS.writeFile(out_path, new Uint8Array(file.buffer));
+      file.buffer = null;
+      written++;
+    }
+  }
+  log_lifecycle("po_overlay_applied", {url, version: po_version, file_count: written, cached});
+}
+
 async function load_data() {
   //check if we need to update the assets bundle
   let version = await get_data_version();
@@ -541,6 +609,7 @@ async function load_data() {
   let data_url = `/game/data_${quality}.tar.gz`;
   await extract_tar(data_url, "/data", true);
   await apply_gui_overlay("/game/data_gui.tar.gz", "/data");
+  await apply_po_overlay("/game/data_po.tar.gz", "/game/data_po_version.txt", "/data");
 }
 
 async function load_idbfs() {

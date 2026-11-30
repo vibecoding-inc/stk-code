@@ -815,7 +815,8 @@ int NetworkingLobby::resolvePlayerIconId(const LobbyPlayer& player,
         // Keep host indication visible when the crown icon is replaced by the avatar
         if (player.m_icon_id == 0)
         {
-            display_name += L" [Host]";
+            // I18N: Suffix shown next to the lobby host's name when an avatar replaces the crown icon
+            display_name = _("%s [Host]", display_name);
         }
     }
     return icon_id;

@@ -1487,7 +1487,8 @@ int handleCmdLine(bool has_server_config, bool has_parent_process)
         if (server_addr.isIPv6())
             ipv4_addr.setIP(0);
 #ifdef __EMSCRIPTEN__
-        irr::core::stringw server_display_name(L"Discord Activity Lobby");
+        // I18N: Default server name shown for the Discord Activity multiplayer lobby
+        irr::core::stringw server_display_name = _("Discord Activity Lobby");
 #else
         irr::core::stringw server_display_name = StringUtils::utf8ToWide(addr);
 #endif

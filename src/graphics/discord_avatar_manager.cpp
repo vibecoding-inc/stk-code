@@ -23,6 +23,7 @@
 #include "karts/ghost_kart.hpp"
 #include "utils/log.hpp"
 #include "utils/string_utils.hpp"
+#include "utils/translation.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -185,7 +186,11 @@ irr::core::stringw DiscordAvatarManager::resolveMentions(
                 }
                 else
                 {
+#ifndef SERVER_ONLY
+                    out += translations ? _("Player") : irr::core::stringw(L"Player");
+#else
                     out += L"Player";
+#endif
                 }
                 i = j + 1;
                 continue;
