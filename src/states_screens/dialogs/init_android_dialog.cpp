@@ -52,6 +52,19 @@ void saveControlModeToBrowserStorage(int mode)
     (void)mode;
 #endif
 }
+
+void saveHorizonRollToBrowserStorage(bool enabled)
+{
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        if (globalThis.stkMotionSensors &&
+            typeof globalThis.stkMotionSensors.setSavedGyroHorizonRoll === "function")
+            globalThis.stkMotionSensors.setSavedGyroHorizonRoll($0 != 0);
+    }, enabled ? 1 : 0);
+#else
+    (void)enabled;
+#endif
+}
 }   // namespace
 
 // -----------------------------------------------------------------------------
@@ -120,15 +133,20 @@ GUIEngine::EventPropagation InitAndroidDialog::processEvent(
         const std::string& selected = control_type->getSelectionIDString(
                                                         PLAYER_ID_GAME_MASTER);
         CheckBoxWidget* auto_accel = getWidget<CheckBoxWidget>("auto_acceleration");
+        CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
         if (selected == "steering_wheel")
         {
             auto_accel->setActive(true);
             auto_accel->setState(UserConfigParams::m_multitouch_auto_acceleration);
+            horizon_roll->setState(false);
+            horizon_roll->setActive(false);
         }
         else
         {
             auto_accel->setState(false);
             auto_accel->setActive(false);
+            horizon_roll->setActive(true);
+            horizon_roll->setState(UserConfigParams::m_multitouch_gyro_horizon_roll);
         }
     }
     else if (eventSource == "close")
@@ -147,6 +165,9 @@ GUIEngine::EventPropagation InitAndroidDialog::processEvent(
         if (selected == "gyroscope")
         {
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
+            UserConfigParams::m_multitouch_gyro_horizon_roll =
+                getWidget<CheckBoxWidget>("gyro_horizon_roll")->getState();
+            saveHorizonRollToBrowserStorage(UserConfigParams::m_multitouch_gyro_horizon_roll);
         }
         else
         {
@@ -172,6 +193,7 @@ void InitAndroidDialog::updateValues()
     RibbonWidget* control_type = getWidget<RibbonWidget>("control_type");
     assert(control_type != NULL);
     CheckBoxWidget* auto_accel = getWidget<CheckBoxWidget>("auto_acceleration");
+    CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
     
     if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
     {
@@ -179,6 +201,8 @@ void InitAndroidDialog::updateValues()
         control_type->setSelection(id, PLAYER_ID_GAME_MASTER);
         auto_accel->setState(false);
         auto_accel->setActive(false);
+        horizon_roll->setActive(true);
+        horizon_roll->setState(UserConfigParams::m_multitouch_gyro_horizon_roll);
     }
     else
     {
@@ -186,6 +210,8 @@ void InitAndroidDialog::updateValues()
         control_type->setSelection(id, PLAYER_ID_GAME_MASTER);
         auto_accel->setActive(true);
         auto_accel->setState(UserConfigParams::m_multitouch_auto_acceleration);
+        horizon_roll->setState(false);
+        horizon_roll->setActive(false);
     }
 }
 

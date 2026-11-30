@@ -1928,6 +1928,16 @@ void initRest()
                 return 0;
             return globalThis.stkMotionSensors.getSavedControlMode() | 0;
         });
+        int saved_horizon_roll = EM_ASM_INT({
+            if (!globalThis.stkMotionSensors ||
+                typeof globalThis.stkMotionSensors.getSavedGyroHorizonRoll !== "function")
+                return -1;
+            return globalThis.stkMotionSensors.getSavedGyroHorizonRoll() | 0;
+        });
+        if (saved_horizon_roll == 0 || saved_horizon_roll == 1)
+        {
+            UserConfigParams::m_multitouch_gyro_horizon_roll = (saved_horizon_roll == 1);
+        }
         bool gyro_available = device->isGyroscopeAvailable() &&
             device->isAccelerometerAvailable();
 

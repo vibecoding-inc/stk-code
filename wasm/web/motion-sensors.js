@@ -23,6 +23,7 @@
 
 const DEG_TO_RAD = Math.PI / 180;
 export const CONTROL_MODE_STORAGE_KEY = "stk_mobile_control_mode";
+export const HORIZON_ROLL_STORAGE_KEY = "stk_mobile_gyro_horizon_roll";
 const MULTITOUCH_CONTROLS_UNDEFINED = 0;
 const MULTITOUCH_CONTROLS_STEERING_WHEEL = 1;
 const MULTITOUCH_CONTROLS_GYROSCOPE = 3;
@@ -236,6 +237,30 @@ export function create_motion_sensor_bridge({
       }
       if (!value) return false;
       store.setItem(CONTROL_MODE_STORAGE_KEY, value);
+      return true;
+    }
+    catch {
+      return false;
+    }
+  }
+
+  function getSavedGyroHorizonRoll() {
+    try {
+      let store = resolve_storage();
+      if (!store || typeof store.getItem !== "function") return -1;
+      let raw = store.getItem(HORIZON_ROLL_STORAGE_KEY);
+      if (raw === "1" || raw === "true") return 1;
+      if (raw === "0" || raw === "false") return 0;
+    }
+    catch {}
+    return -1;
+  }
+
+  function setSavedGyroHorizonRoll(enabled) {
+    try {
+      let store = resolve_storage();
+      if (!store || typeof store.setItem !== "function") return false;
+      store.setItem(HORIZON_ROLL_STORAGE_KEY, enabled ? "1" : "0");
       return true;
     }
     catch {
@@ -626,6 +651,8 @@ export function create_motion_sensor_bridge({
     recordProbeResult,
     getSavedControlMode,
     setSavedControlMode,
+    getSavedGyroHorizonRoll,
+    setSavedGyroHorizonRoll,
     getActiveBackend,
     isAccelerometerAvailable,
     isGyroscopeAvailable,

@@ -564,6 +564,11 @@ namespace UserConfigParams
             &m_multitouch_group,
             "Auto acceleration for multitouch controls.") );
 
+    PARAM_PREFIX BoolUserConfigParam         m_multitouch_gyro_horizon_roll
+            PARAM_DEFAULT( BoolUserConfigParam(true, "multitouch_gyro_horizon_roll",
+            &m_multitouch_group,
+            "Roll camera horizon to match device tilt when using gyroscope controls.") );
+
     PARAM_PREFIX IntUserConfigParam         m_multitouch_controls
             PARAM_DEFAULT( IntUserConfigParam(0, "multitouch_controls",
             &m_multitouch_group,
