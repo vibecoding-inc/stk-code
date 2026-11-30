@@ -24,6 +24,7 @@ import {
 } from "/telemetry.js";
 import { create_motion_sensor_bridge } from "/motion-sensors.js";
 import { create_keyboard_layout_store } from "/keyboard-layout.js";
+import { create_viewport_tracker } from "/viewport.js";
 
 let db = null;
 let db_name = "stk_db";
@@ -991,6 +992,10 @@ globalThis.stkMotionSensors = create_motion_sensor_bridge({
 });
 
 globalThis.stkKeyboardLayout = create_keyboard_layout_store({
+  global_scope: globalThis,
+});
+
+globalThis.stkViewport = create_viewport_tracker({
   global_scope: globalThis,
 });
 

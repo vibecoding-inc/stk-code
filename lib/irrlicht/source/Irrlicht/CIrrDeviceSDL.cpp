@@ -157,6 +157,23 @@ CIrrDeviceSDL::CIrrDeviceSDL(const SIrrlichtCreationParameters& param)
 #endif
 #ifdef ANDROID
 			Android_initDisplayCutout(&TopPadding, &BottomPadding, &LeftPadding, &RightPadding, &InitialOrientation);
+#elif defined(__EMSCRIPTEN__)
+			(void)InitialOrientation;
+			{
+				int vp[6] = { 0 };
+				if (EM_ASM_INT({
+					if (!globalThis.stkViewport ||
+						typeof globalThis.stkViewport.writeMetrics !== "function")
+						return 0;
+					return globalThis.stkViewport.writeMetrics(HEAP32, $0 >> 2) | 0;
+				}, vp))
+				{
+					TopPadding = (f32)vp[2];
+					BottomPadding = (f32)vp[3];
+					LeftPadding = (f32)vp[4];
+					RightPadding = (f32)vp[5];
+				}
+			}
 #else
                         (void)InitialOrientation;
 #endif
@@ -530,7 +547,7 @@ bool CIrrDeviceSDL::createWindow()
 	}
 
 	u32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
-#if !defined(ANDROID) && !defined(__SWITCH__)
+#if !defined(ANDROID) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
 	if (CreationParams.DriverType == video::EDT_OPENGL ||
 		CreationParams.DriverType == video::EDT_OGLES2 ||
 		CreationParams.DriverType == video::EDT_VULKAN)
@@ -1172,6 +1189,27 @@ bool CIrrDeviceSDL::run()
 	} // end while
 
 #ifdef __EMSCRIPTEN__
+	if (!Close && Window)
+	{
+		int vp[6] = { 0 };
+		if (EM_ASM_INT({
+			if (!globalThis.stkViewport ||
+				typeof globalThis.stkViewport.consumeIfDirty !== "function")
+				return 0;
+			return globalThis.stkViewport.consumeIfDirty(HEAP32, $0 >> 2) | 0;
+		}, vp))
+		{
+			TopPadding = (f32)vp[2];
+			BottomPadding = (f32)vp[3];
+			LeftPadding = (f32)vp[4];
+			RightPadding = (f32)vp[5];
+			if (vp[0] >= 320 && vp[1] >= 200)
+			{
+				SDL_SetWindowSize(Window, vp[0], vp[1]);
+				handleNewSize((u32)vp[0], (u32)vp[1]);
+			}
+		}
+	}
 	if (!Close && (AccelerometerInstance != -1 || GyroscopeInstance != -1))
 	{
 		float sensor_data[6] = { 0.0f };

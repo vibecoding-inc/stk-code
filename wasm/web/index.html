@@ -107,11 +107,10 @@
       #canvas {
         background-color: #0a1f47;
         position: fixed;
-        top: var(--sait);
-        left: var(--sail);
+        inset: 0;
         z-index: 1;
-        width: calc(100% - var(--sail) - var(--sair));
-        height: calc(100% - var(--sait) - var(--saib));
+        width: 100% !important;
+        height: 100% !important;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
@@ -124,7 +123,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: calc(16px + var(--sait)) calc(16px + var(--sair)) calc(16px + var(--saib)) calc(16px + var(--sail));
+        padding: calc(10px + var(--sait)) calc(12px + var(--sair)) calc(10px + var(--saib)) calc(12px + var(--sail));
         background:
           repeating-linear-gradient(
             -25deg,

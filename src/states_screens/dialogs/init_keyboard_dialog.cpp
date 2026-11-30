@@ -22,6 +22,7 @@
 #include "input/device_manager.hpp"
 #include "input/input_manager.hpp"
 #include "input/keyboard_config.hpp"
+#include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
 
 #ifdef __EMSCRIPTEN__
@@ -98,7 +99,7 @@ void InitKeyboardDialog::beforeAddingWidgets()
     bool is_wasd = dm && dm->getActiveKeyboardLayoutPreset() == KEYBOARD_LAYOUT_WASD;
     const std::string initial = is_wasd ? "wasd" : "default";
 
-    int id = layout->findItemNamed(initial);
+    int id = layout->findItemNamed(initial.c_str());
     if (id != -1)
         layout->setSelection(id, PLAYER_ID_GAME_MASTER);
 
