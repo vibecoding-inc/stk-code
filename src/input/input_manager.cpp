@@ -956,7 +956,14 @@ bool InputManager::masterPlayerOnly() const
  */
 EventPropagation InputManager::input(const SEvent& event)
 {
+#ifdef __EMSCRIPTEN__
+    // Tune gyroscope steering range for phones (~5 deg deadzone, ~42 deg full
+    // lock with default tilt_factor=4.0, deadzone=0.1, sensitivity_x=0.2)
+    // while keeping getOrientation() at the true physical angle for horizon roll.
+    const float ORIENTATION_MULTIPLIER = 4.5f;
+#else
     const float ORIENTATION_MULTIPLIER = 10.0f;
+#endif
     if (event.EventType == EET_JOYSTICK_INPUT_EVENT)
     {
         for (int axis_id=0; axis_id<SEvent::SJoystickEvent::NUMBER_OF_AXES ;
