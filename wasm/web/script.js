@@ -977,6 +977,16 @@ globalThis.stkMotionSensors = create_motion_sensor_bridge({
   global_scope: globalThis,
   is_mobile_touch: () => globalThis.stkIsMobileTouch(),
   logger: console,
+  on_stats: (stats) => {
+    if (telemetry) {
+      telemetry.record({
+        level: "info",
+        source: "console",
+        message: `[sensor_stats] ${JSON.stringify(stats)}`,
+      });
+      telemetry.flush();
+    }
+  },
 });
 
 let scoreboard_sharer = create_scoreboard_sharer({

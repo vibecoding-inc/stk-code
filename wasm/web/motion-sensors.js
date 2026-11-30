@@ -1,23 +1,25 @@
-// Browser DeviceMotion -> SuperTuxKart Irrlicht accelerometer & gyroscope bridge.
+// Browser Motion Sensors -> SuperTuxKart Irrlicht accelerometer & gyroscope bridge.
 //
 // SuperTuxKart's native Android/iOS builds read SDL_SENSOR_ACCEL (m/s^2) and
 // SDL_SENSOR_GYRO (rad/s) inside CIrrDeviceSDL. On Emscripten, SDL2's sensor
-// subsystem is a stub, so this module bridges W3C `devicemotion` events into a
+// subsystem is a stub, so this module bridges browser motion sensors into a
 // per-frame buffer drained synchronously by CIrrDeviceSDL::run().
 //
-// Key platform conventions normalized here:
-// - Accelerometer: Android Chrome matches Android Sensor.TYPE_ACCELEROMETER
-//   (+9.8 m/s^2 along whichever axis points up). iOS Safari/WKWebView negates
-//   all three axes of `accelerationIncludingGravity`, so we flip their sign on
-//   iOS. Screen orientation (0/90/180/270) is mapped identically to
-//   CIrrDeviceSDL.cpp so landscape-primary and landscape-secondary steer right
-//   when tilting clockwise and left when tilting counter-clockwise.
-// - Gyroscope: W3C `DeviceMotionEvent.rotationRate` reports deg/s with `alpha`
-//   around Z (screen normal, steering wheel axis), `beta` around X, and `gamma`
-//   around Y. We convert deg/s -> rad/s into (X=beta, Y=gamma, Z=alpha) and
-//   average samples arriving between frames so MultitouchDevice's wall-clock
-//   integration (`m_orientation += -z * dt`) stays accurate even if a frame
-//   drops.
+// Backend preference:
+// 1. W3C Generic Sensor API (`Accelerometer` + `Gyroscope` with
+//    `referenceFrame: "device"`, 60 Hz) when available (Android Chromium /
+//    Discord Android WebView). Gives direct, unambiguous hardware (x, y, z)
+//    in m/s^2 and rad/s matching Android SensorManager / SDL2 1:1.
+// 2. Fallback to W3C `devicemotion` (iOS Safari/WKWebView, Firefox, or if
+//    Generic Sensor API errors):
+//    - Accelerometer: iOS negates all three axes of
+//      `accelerationIncludingGravity` relative to Android/W3C, so we flip
+//      their sign on iOS.
+//    - Gyroscope: Chromium's Blink `DeviceMotionEventPump` historically passes
+//      `(gyro.x, gyro.y, gyro.z)` into `Create(alpha, beta, gamma)` (so Z-axis
+//      steering rotation is on `gamma`, NOT `alpha`!), whereas WebKit/iOS and
+//      Firefox follow the W3C spec (`alpha = Z, beta = X, gamma = Y`). We
+//      handle both so the fallback stays accurate on every engine.
 
 const DEG_TO_RAD = Math.PI / 180;
 export const CONTROL_MODE_STORAGE_KEY = "stk_mobile_control_mode";
@@ -34,6 +36,16 @@ export function detect_ios_device(navigator_obj = typeof navigator !== "undefine
     let touch_points =
       typeof navigator_obj.maxTouchPoints === "number" ? navigator_obj.maxTouchPoints : 0;
     if (platform === "MacIntel" && touch_points > 1) return true;
+  }
+  catch {}
+  return false;
+}
+
+export function detect_chromium_engine(navigator_obj = typeof navigator !== "undefined" ? navigator : null) {
+  try {
+    if (!navigator_obj || detect_ios_device(navigator_obj)) return false;
+    let ua = typeof navigator_obj.userAgent === "string" ? navigator_obj.userAgent : "";
+    return /Chrome|Chromium|Edg|wv/i.test(ua);
   }
   catch {}
   return false;
@@ -99,7 +111,18 @@ export function normalize_accelerometer_sample({x, y, z, angle = 90, is_ios = fa
   return {x: out_x, y: out_y, z: az};
 }
 
-export function normalize_gyroscope_sample({alpha, beta, gamma} = {}) {
+export function normalize_gyroscope_sample({alpha, beta, gamma, is_chromium = false} = {}) {
+  if (is_chromium) {
+    // Blink's DeviceMotionEventPump passes (gyro.x, gyro.y, gyro.z) into
+    // DeviceMotionEventRotationRate::Create(alpha, beta, gamma).
+    if (typeof gamma !== "number" || !Number.isFinite(gamma)) {
+      return null;
+    }
+    let x = typeof alpha === "number" && Number.isFinite(alpha) ? alpha * DEG_TO_RAD : 0;
+    let y = typeof beta === "number" && Number.isFinite(beta) ? beta * DEG_TO_RAD : 0;
+    let z = gamma * DEG_TO_RAD;
+    return {x, y, z};
+  }
   if (typeof alpha !== "number" || !Number.isFinite(alpha)) {
     return null;
   }
@@ -109,16 +132,72 @@ export function normalize_gyroscope_sample({alpha, beta, gamma} = {}) {
   return {x, y, z};
 }
 
+function round2(v) {
+  return typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
+}
+
 export function create_motion_sensor_bridge({
   global_scope = typeof globalThis !== "undefined" ? globalThis : {},
   is_mobile_touch = () => false,
   storage,
   logger = console,
+  on_stats = null,
+  stats_delay_ms = 3000,
+  now = () => Date.now(),
+  set_timeout,
+  clear_timeout,
 } = {}) {
   let scope = global_scope || {};
+  let schedule_timeout =
+    typeof set_timeout === "function"
+      ? set_timeout
+      : typeof scope.setTimeout === "function"
+        ? scope.setTimeout.bind(scope)
+        : setTimeout;
+  let cancel_timeout =
+    typeof clear_timeout === "function"
+      ? clear_timeout
+      : typeof scope.clearTimeout === "function"
+        ? scope.clearTimeout.bind(scope)
+        : clearTimeout;
+
   let accel_available = false;
   let gyro_available = false;
+  let generic_accel_supported = false;
+  let generic_gyro_supported = false;
   let permission_denied = false;
+
+  let accel_active = false;
+  let gyro_active = false;
+
+  // Active backend state: prefer Generic Sensor API when supported, else devicemotion.
+  let backend = "none";
+  let generic_accel = null;
+  let generic_gyro = null;
+  let listening_devicemotion = false;
+
+  let has_pending_accel = false;
+  let pending_ax = 0;
+  let pending_ay = 0;
+  let pending_az = 0;
+
+  let pending_gyro_count = 0;
+  let pending_gx_sum = 0;
+  let pending_gy_sum = 0;
+  let pending_gz_sum = 0;
+
+  // Lightweight one-shot runtime stats per activation so telemetry can verify
+  // live sample rates and axis values without per-frame logging overhead.
+  let stats_timer = null;
+  let stats_started_at = 0;
+  let stats_emitted = false;
+  let stats_accel_samples = 0;
+  let stats_gyro_samples = 0;
+  let stats_drains = 0;
+  let stats_max_abs_ay = 0;
+  let stats_max_abs_gz = 0;
+  let stats_last_accel = null;
+  let stats_last_gyro = null;
 
   function resolve_storage() {
     if (storage !== undefined) return storage;
@@ -164,20 +243,6 @@ export function create_motion_sensor_bridge({
     }
   }
 
-  let accel_active = false;
-  let gyro_active = false;
-  let listening = false;
-
-  let has_pending_accel = false;
-  let pending_ax = 0;
-  let pending_ay = 0;
-  let pending_az = 0;
-
-  let pending_gyro_count = 0;
-  let pending_gx_sum = 0;
-  let pending_gy_sum = 0;
-  let pending_gz_sum = 0;
-
   function mobile_enabled() {
     try {
       return Boolean(is_mobile_touch());
@@ -198,74 +263,246 @@ export function create_motion_sensor_bridge({
     pending_gz_sum = 0;
   }
 
+  function cancel_stats_timer() {
+    if (stats_timer !== null) {
+      try {
+        cancel_timeout(stats_timer);
+      }
+      catch {}
+      stats_timer = null;
+    }
+  }
+
+  function schedule_stats_report() {
+    if (stats_emitted || typeof on_stats !== "function" || stats_timer !== null) return;
+    stats_started_at = now();
+    stats_accel_samples = 0;
+    stats_gyro_samples = 0;
+    stats_drains = 0;
+    stats_max_abs_ay = 0;
+    stats_max_abs_gz = 0;
+    stats_last_accel = null;
+    stats_last_gyro = null;
+    try {
+      stats_timer = schedule_timeout(() => {
+        stats_timer = null;
+        if (stats_emitted || (!accel_active && !gyro_active)) return;
+        stats_emitted = true;
+        let elapsed_s = Math.max(0.001, (now() - stats_started_at) / 1000);
+        try {
+          on_stats({
+            backend,
+            angle: get_screen_orientation_angle(scope),
+            accel_hz: round2(stats_accel_samples / elapsed_s),
+            gyro_hz: round2(stats_gyro_samples / elapsed_s),
+            drain_hz: round2(stats_drains / elapsed_s),
+            max_abs_ay: round2(stats_max_abs_ay),
+            max_abs_gz: round2(stats_max_abs_gz),
+            last_accel: stats_last_accel,
+            last_gyro: stats_last_gyro,
+          });
+        }
+        catch {}
+      }, Math.max(0, stats_delay_ms));
+    }
+    catch {}
+  }
+
+  function push_accel_sample(raw_x, raw_y, raw_z, is_ios) {
+    let sample = normalize_accelerometer_sample({
+      x: raw_x,
+      y: raw_y,
+      z: raw_z,
+      angle: get_screen_orientation_angle(scope),
+      is_ios,
+    });
+    if (!sample) return;
+    accel_available = true;
+    if (accel_active) {
+      has_pending_accel = true;
+      pending_ax = sample.x;
+      pending_ay = sample.y;
+      pending_az = sample.z;
+      stats_accel_samples += 1;
+      if (Math.abs(sample.y) > stats_max_abs_ay) {
+        stats_max_abs_ay = Math.abs(sample.y);
+      }
+      stats_last_accel = {
+        x: round2(sample.x),
+        y: round2(sample.y),
+        z: round2(sample.z),
+      };
+    }
+  }
+
+  function push_gyro_rad_sample(gx, gy, gz) {
+    if (typeof gz !== "number" || !Number.isFinite(gz)) return;
+    let x = typeof gx === "number" && Number.isFinite(gx) ? gx : 0;
+    let y = typeof gy === "number" && Number.isFinite(gy) ? gy : 0;
+    gyro_available = true;
+    if (gyro_active) {
+      pending_gyro_count += 1;
+      pending_gx_sum += x;
+      pending_gy_sum += y;
+      pending_gz_sum += gz;
+      stats_gyro_samples += 1;
+      if (Math.abs(gz) > stats_max_abs_gz) {
+        stats_max_abs_gz = Math.abs(gz);
+      }
+      stats_last_gyro = {
+        x: round2(x),
+        y: round2(y),
+        z: round2(gz),
+      };
+    }
+  }
+
   function on_device_motion(ev) {
     try {
       if (!ev) return;
+      let is_ios = detect_ios_device(scope.navigator);
       let ag = ev.accelerationIncludingGravity;
       if (ag) {
-        let sample = normalize_accelerometer_sample({
-          x: ag.x,
-          y: ag.y,
-          z: ag.z,
-          angle: get_screen_orientation_angle(scope),
-          is_ios: detect_ios_device(scope.navigator),
-        });
-        if (sample) {
-          accel_available = true;
-          if (accel_active) {
-            has_pending_accel = true;
-            pending_ax = sample.x;
-            pending_ay = sample.y;
-            pending_az = sample.z;
-          }
-        }
+        push_accel_sample(ag.x, ag.y, ag.z, is_ios);
       }
-
       let rr = ev.rotationRate;
       if (rr) {
         let gyro = normalize_gyroscope_sample({
           alpha: rr.alpha,
           beta: rr.beta,
           gamma: rr.gamma,
+          is_chromium: detect_chromium_engine(scope.navigator),
         });
         if (gyro) {
-          gyro_available = true;
-          if (gyro_active) {
-            pending_gyro_count += 1;
-            pending_gx_sum += gyro.x;
-            pending_gy_sum += gyro.y;
-            pending_gz_sum += gyro.z;
-          }
+          push_gyro_rad_sample(gyro.x, gyro.y, gyro.z);
         }
       }
     }
     catch {}
   }
 
-  function sync_listener() {
-    let want = accel_active || gyro_active;
-    if (want && !listening) {
-      if (typeof scope.addEventListener === "function") {
-        try {
-          scope.addEventListener("devicemotion", on_device_motion);
-          listening = true;
-        }
-        catch (err) {
-          if (logger && typeof logger.warn === "function") {
-            logger.warn("Failed to attach devicemotion listener:", err);
-          }
-        }
+  function stop_generic_sensors() {
+    if (generic_accel) {
+      try {
+        if (typeof generic_accel.stop === "function") generic_accel.stop();
       }
+      catch {}
+      generic_accel = null;
     }
-    else if (!want && listening) {
+    if (generic_gyro) {
+      try {
+        if (typeof generic_gyro.stop === "function") generic_gyro.stop();
+      }
+      catch {}
+      generic_gyro = null;
+    }
+  }
+
+  function stop_devicemotion() {
+    if (listening_devicemotion) {
       if (typeof scope.removeEventListener === "function") {
         try {
           scope.removeEventListener("devicemotion", on_device_motion);
         }
         catch {}
       }
-      listening = false;
+      listening_devicemotion = false;
+    }
+  }
+
+  function start_devicemotion() {
+    if (listening_devicemotion) return true;
+    if (typeof scope.addEventListener !== "function") return false;
+    try {
+      scope.addEventListener("devicemotion", on_device_motion);
+      listening_devicemotion = true;
+      backend = "devicemotion";
+      return true;
+    }
+    catch (err) {
+      if (logger && typeof logger.warn === "function") {
+        logger.warn("Failed to attach devicemotion listener:", err);
+      }
+      return false;
+    }
+  }
+
+  function try_start_generic_sensors() {
+    let want_accel = accel_active;
+    let want_gyro = gyro_active;
+    let can_accel =
+      !want_accel || (generic_accel_supported && typeof scope.Accelerometer === "function");
+    let can_gyro =
+      !want_gyro || (generic_gyro_supported && typeof scope.Gyroscope === "function");
+    if (!can_accel || !can_gyro) return false;
+
+    try {
+      if (want_accel && !generic_accel) {
+        let s = new scope.Accelerometer({frequency: 60, referenceFrame: "device"});
+        s.addEventListener("reading", () => {
+          push_accel_sample(s.x, s.y, s.z, false);
+        });
+        s.addEventListener("error", () => {
+          generic_accel_supported = false;
+          stop_generic_sensors();
+          if (accel_active || gyro_active) start_devicemotion();
+        });
+        s.start();
+        generic_accel = s;
+      }
+      else if (!want_accel && generic_accel) {
+        try { generic_accel.stop(); } catch {}
+        generic_accel = null;
+      }
+
+      if (want_gyro && !generic_gyro) {
+        let s = new scope.Gyroscope({frequency: 60, referenceFrame: "device"});
+        s.addEventListener("reading", () => {
+          push_gyro_rad_sample(s.x, s.y, s.z);
+        });
+        s.addEventListener("error", () => {
+          generic_gyro_supported = false;
+          stop_generic_sensors();
+          if (accel_active || gyro_active) start_devicemotion();
+        });
+        s.start();
+        generic_gyro = s;
+      }
+      else if (!want_gyro && generic_gyro) {
+        try { generic_gyro.stop(); } catch {}
+        generic_gyro = null;
+      }
+
+      stop_devicemotion();
+      backend = "generic_sensor";
+      return true;
+    }
+    catch {
+      stop_generic_sensors();
+      return false;
+    }
+  }
+
+  function is_any_listener_active() {
+    return listening_devicemotion || generic_accel !== null || generic_gyro !== null;
+  }
+
+  function sync_sensors() {
+    let want = accel_active || gyro_active;
+    if (!want) {
+      stop_generic_sensors();
+      stop_devicemotion();
+      cancel_stats_timer();
+      backend = "none";
       clear_pending();
+      return;
+    }
+    if (!try_start_generic_sensors()) {
+      stop_generic_sensors();
+      start_devicemotion();
+    }
+    if (is_any_listener_active()) {
+      schedule_stats_report();
     }
   }
 
@@ -275,10 +512,20 @@ export function create_motion_sensor_bridge({
       permission_denied = true;
       accel_available = false;
       gyro_available = false;
+      generic_accel_supported = false;
+      generic_gyro_supported = false;
       return;
     }
     if (report.motion_permission === "granted") {
       permission_denied = false;
+    }
+    if (report.accelerometer_api && report.accelerometer_api.status === "reading") {
+      generic_accel_supported = true;
+      accel_available = true;
+    }
+    if (report.gyroscope_api && report.gyroscope_api.status === "reading") {
+      generic_gyro_supported = true;
+      gyro_available = true;
     }
     if (report.accel_has_values) {
       accel_available = true;
@@ -299,27 +546,27 @@ export function create_motion_sensor_bridge({
   function activateAccelerometer() {
     if (!isAccelerometerAvailable()) return false;
     accel_active = true;
-    sync_listener();
-    return listening;
+    sync_sensors();
+    return is_any_listener_active();
   }
 
   function deactivateAccelerometer() {
     if (!accel_active) return false;
     accel_active = false;
     has_pending_accel = false;
-    sync_listener();
+    sync_sensors();
     return true;
   }
 
   function isAccelerometerActive() {
-    return accel_active && listening;
+    return accel_active && is_any_listener_active();
   }
 
   function activateGyroscope() {
     if (!isGyroscopeAvailable()) return false;
     gyro_active = true;
-    sync_listener();
-    return listening;
+    sync_sensors();
+    return is_any_listener_active();
   }
 
   function deactivateGyroscope() {
@@ -329,12 +576,16 @@ export function create_motion_sensor_bridge({
     pending_gx_sum = 0;
     pending_gy_sum = 0;
     pending_gz_sum = 0;
-    sync_listener();
+    sync_sensors();
     return true;
   }
 
   function isGyroscopeActive() {
-    return gyro_active && listening;
+    return gyro_active && is_any_listener_active();
+  }
+
+  function getActiveBackend() {
+    return backend;
   }
 
   // Called once per frame from CIrrDeviceSDL::run() when either sensor is active.
@@ -342,6 +593,7 @@ export function create_motion_sensor_bridge({
   // bitmask: bit 0 (1) = accelerometer ready, bit 1 (2) = gyroscope ready.
   function drain(out_f32, offset_floats) {
     if (!out_f32 || typeof offset_floats !== "number") return 0;
+    stats_drains += 1;
     let mask = 0;
     if (accel_active && has_pending_accel) {
       out_f32[offset_floats] = pending_ax;
@@ -367,13 +619,14 @@ export function create_motion_sensor_bridge({
   function dispose() {
     accel_active = false;
     gyro_active = false;
-    sync_listener();
+    sync_sensors();
   }
 
   return {
     recordProbeResult,
     getSavedControlMode,
     setSavedControlMode,
+    getActiveBackend,
     isAccelerometerAvailable,
     isGyroscopeAvailable,
     activateAccelerometer,
