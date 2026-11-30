@@ -671,6 +671,14 @@ begin:
     UserConfigParams::m_height = m_actual_screen_size.Height;
     UserConfigParams::m_real_width = (unsigned)((float)UserConfigParams::m_width / m_device->getNativeScaleX());
     UserConfigParams::m_real_height = (unsigned)((float)UserConfigParams::m_height / m_device->getNativeScaleY());
+#ifdef __EMSCRIPTEN__
+    Log::info("irr_driver", "WASM screen initialized: drawable=%ux%u logical=%dx%d scale=%.2fx%.2f pad=(t:%d,b:%d,l:%d,r:%d)",
+              m_actual_screen_size.Width, m_actual_screen_size.Height,
+              (int)UserConfigParams::m_real_width, (int)UserConfigParams::m_real_height,
+              m_device->getNativeScaleX(), m_device->getNativeScaleY(),
+              m_device->getTopPadding(), m_device->getBottomPadding(),
+              m_device->getLeftPadding(), m_device->getRightPadding());
+#endif
 
 #ifndef SERVER_ONLY 
 

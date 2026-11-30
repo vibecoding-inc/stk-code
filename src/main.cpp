@@ -2504,6 +2504,7 @@ int main(int argc, char *argv[])
             // minimum to make the GUI working as expected.
             if (irr_driver->getActualScreenSize().Height < 480)
             {
+#ifndef __EMSCRIPTEN__
                 if (UserConfigParams::m_old_driver_popup)
                 {
                     MessageDialog *dialog =
@@ -2512,6 +2513,7 @@ int main(int argc, char *argv[])
                                             /*from queue*/ true);
                     GUIEngine::DialogQueue::get()->pushDialog(dialog);
                 }
+#endif
                 Log::warn("main", "Screen size is too small!");
             }
             else
