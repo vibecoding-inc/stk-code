@@ -31,6 +31,9 @@
 #include "guiengine/widgets/CGUIEditBox.hpp"
 #include "guiengine/widgets/icon_button_widget.hpp"
 #include "guiengine/widgets/ribbon_widget.hpp"
+#include "input/device_manager.hpp"
+#include "input/input_manager.hpp"
+#include "input/keyboard_config.hpp"
 #include "io/file_manager.hpp"
 #include "karts/controller/controller.hpp"
 #include "karts/kart.hpp"
@@ -71,6 +74,9 @@ RacePausedDialog::RacePausedDialog(const float percentWidth,
     m_target_team = KART_TEAM_NONE;
     m_self_destroy = false;
     m_from_overworld = false;
+    m_touch_controls = UserConfigParams::m_multitouch_controls;
+    m_keyboard_layout = KEYBOARD_LAYOUT_UNDEFINED;
+    m_initial_keyboard_layout = KEYBOARD_LAYOUT_UNDEFINED;
 
     if (dynamic_cast<OverWorld*>(World::getWorld()) != NULL)
     {
@@ -209,6 +215,23 @@ RacePausedDialog::~RacePausedDialog()
 
         user_config->saveConfig();
     }
+
+    if (m_keyboard_layout != KEYBOARD_LAYOUT_UNDEFINED &&
+        m_keyboard_layout != m_initial_keyboard_layout)
+    {
+        DeviceManager* dm = input_manager->getDeviceManager();
+        if (dm)
+        {
+            dm->applyKeyboardLayoutPreset((KeyboardLayoutPreset)m_keyboard_layout);
+        }
+#ifdef __EMSCRIPTEN__
+        EM_ASM({
+            if (globalThis.stkKeyboardLayout &&
+                typeof globalThis.stkKeyboardLayout.setSavedLayout === "function")
+                globalThis.stkKeyboardLayout.setSavedLayout($0);
+        }, (int)m_keyboard_layout);
+#endif
+    }
 }   // ~RacePausedDialog
 
 // ----------------------------------------------------------------------------
@@ -335,6 +358,14 @@ GUIEngine::EventPropagation
             
             updateTouchDeviceIcon();
             
+            return GUIEngine::EVENT_BLOCK;
+        }
+        else if (selection == "keyboard_layout")
+        {
+            m_keyboard_layout = (m_keyboard_layout == KEYBOARD_LAYOUT_WASD)
+                ? KEYBOARD_LAYOUT_DEFAULT
+                : KEYBOARD_LAYOUT_WASD;
+            updateKeyboardLayoutIcon();
             return GUIEngine::EVENT_BLOCK;
         }
     }
@@ -539,12 +570,23 @@ void RacePausedDialog::beforeAddingWidgets()
     assert(irrlicht_device != NULL);
     bool gyroscope_available = irrlicht_device->isGyroscopeAvailable() &&
         irrlicht_device->isAccelerometerAvailable();
-    
+    bool is_spectator = false;
+    if (auto cl = LobbyProtocol::get<ClientLobby>())
+        is_spectator = cl->isSpectator();
+    bool show_keyboard_layout = !irrlicht_device->supportsTouchDevice() &&
+        !has_multitouch_gui && !is_spectator && !m_from_overworld;
+
+    GUIEngine::RibbonWidget* backbtn_ribbon =
+                        getWidget<GUIEngine::RibbonWidget>("backbtnribbon");
     if (!has_multitouch_gui || !gyroscope_available)
     {
-        GUIEngine::RibbonWidget* backbtn_ribbon =
-                            getWidget<GUIEngine::RibbonWidget>("backbtnribbon");
-        backbtn_ribbon->removeChildNamed("touch_device");
+        if (backbtn_ribbon && backbtn_ribbon->findWidgetNamed("touch_device"))
+            backbtn_ribbon->removeChildNamed("touch_device");
+    }
+    if (!show_keyboard_layout)
+    {
+        if (backbtn_ribbon && backbtn_ribbon->findWidgetNamed("keyboard_layout"))
+            backbtn_ribbon->removeChildNamed("keyboard_layout");
     }
 
 }   // beforeAddingWidgets
@@ -554,7 +596,13 @@ void RacePausedDialog::init()
 {
     m_touch_controls = UserConfigParams::m_multitouch_controls;
     updateTouchDeviceIcon();
-    
+
+    DeviceManager* dm = input_manager->getDeviceManager();
+    m_initial_keyboard_layout = dm
+        ? (int)dm->getActiveKeyboardLayoutPreset()
+        : (int)KEYBOARD_LAYOUT_DEFAULT;
+    m_keyboard_layout = m_initial_keyboard_layout;
+    updateKeyboardLayoutIcon();
 }   // init
 
 // ----------------------------------------------------------------------------
@@ -617,3 +665,29 @@ void RacePausedDialog::updateTouchDeviceIcon()
         break;
     }
 }   // updateTouchDeviceIcon
+
+// ----------------------------------------------------------------------------
+void RacePausedDialog::updateKeyboardLayoutIcon()
+{
+    GUIEngine::RibbonWidget* backbtn_ribbon =
+                            getWidget<GUIEngine::RibbonWidget>("backbtnribbon");
+    if (!backbtn_ribbon)
+        return;
+    GUIEngine::IconButtonWidget* widget = (IconButtonWidget*)backbtn_ribbon->
+                                                findWidgetNamed("keyboard_layout");
+    if (!widget)
+        return;
+
+    if (m_keyboard_layout == KEYBOARD_LAYOUT_WASD)
+    {
+        widget->setLabel(_("Keys: WASD"));
+        widget->setImage(irr_driver->getTexture(FileManager::GUI_ICON,
+                                                "options_input.png"));
+    }
+    else
+    {
+        widget->setLabel(_("Keys: Default"));
+        widget->setImage(irr_driver->getTexture(FileManager::GUI_ICON,
+                                                "keyboard.png"));
+    }
+}   // updateKeyboardLayoutIcon

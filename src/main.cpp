@@ -284,6 +284,7 @@ extern "C" {
 #include "states_screens/state_manager.hpp"
 #include "states_screens/options/user_screen.hpp"
 #include "states_screens/dialogs/init_android_dialog.hpp"
+#include "states_screens/dialogs/init_keyboard_dialog.hpp"
 #include "states_screens/dialogs/message_dialog.hpp"
 #include "tips/tips_manager.hpp"
 #include "tracks/arena_graph.hpp"
@@ -1974,6 +1975,26 @@ void initRest()
     font_manager = new FontManager(); // Fonts are loaded in GUIEngine::init
 
     input_manager = new InputManager();
+#ifdef __EMSCRIPTEN__
+    if (!device->supportsTouchDevice())
+    {
+        int saved_layout = EM_ASM_INT({
+            if (!globalThis.stkKeyboardLayout ||
+                typeof globalThis.stkKeyboardLayout.getSavedLayout !== "function")
+                return 0;
+            return globalThis.stkKeyboardLayout.getSavedLayout() | 0;
+        });
+        if (saved_layout == KEYBOARD_LAYOUT_DEFAULT ||
+            saved_layout == KEYBOARD_LAYOUT_WASD)
+        {
+            DeviceManager* dm = input_manager->getDeviceManager();
+            if (dm)
+                dm->applyKeyboardLayoutPreset((KeyboardLayoutPreset)saved_layout);
+            Log::info("main", "Restored desktop keyboard layout '%s' from localStorage.",
+                      saved_layout == KEYBOARD_LAYOUT_WASD ? "wasd" : "default");
+        }
+    }
+#endif
 #ifdef __SWITCH__
     input_manager->addJoystick();
 #endif
@@ -2500,20 +2521,36 @@ int main(int argc, char *argv[])
             #ifdef __EMSCRIPTEN__
             {
                 IrrlichtDevice* dev = irr_driver->getDevice();
-                if (dev->supportsTouchDevice() &&
-                    dev->isGyroscopeAvailable() &&
-                    dev->isAccelerometerAvailable())
+                if (dev->supportsTouchDevice())
                 {
-                    int saved_mode = EM_ASM_INT({
-                        if (!globalThis.stkMotionSensors ||
-                            typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
-                            return 0;
-                        return globalThis.stkMotionSensors.getSavedControlMode() | 0;
-                    });
-                    if (saved_mode == MULTITOUCH_CONTROLS_UNDEFINED)
+                    if (dev->isGyroscopeAvailable() &&
+                        dev->isAccelerometerAvailable())
                     {
-                        InitAndroidDialog* init_android = new InitAndroidDialog(0.8f, 0.8f);
-                        GUIEngine::DialogQueue::get()->pushDialog(init_android);
+                        int saved_mode = EM_ASM_INT({
+                            if (!globalThis.stkMotionSensors ||
+                                typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
+                                return 0;
+                            return globalThis.stkMotionSensors.getSavedControlMode() | 0;
+                        });
+                        if (saved_mode == MULTITOUCH_CONTROLS_UNDEFINED)
+                        {
+                            InitAndroidDialog* init_android = new InitAndroidDialog(0.8f, 0.8f);
+                            GUIEngine::DialogQueue::get()->pushDialog(init_android);
+                        }
+                    }
+                }
+                else
+                {
+                    int saved_layout = EM_ASM_INT({
+                        if (!globalThis.stkKeyboardLayout ||
+                            typeof globalThis.stkKeyboardLayout.getSavedLayout !== "function")
+                            return 0;
+                        return globalThis.stkKeyboardLayout.getSavedLayout() | 0;
+                    });
+                    if (saved_layout == KEYBOARD_LAYOUT_UNDEFINED)
+                    {
+                        InitKeyboardDialog* init_keyboard = new InitKeyboardDialog(0.8f, 0.7f);
+                        GUIEngine::DialogQueue::get()->pushDialog(init_keyboard);
                     }
                 }
             }

@@ -23,6 +23,7 @@ import {
   recommend_quality,
 } from "/telemetry.js";
 import { create_motion_sensor_bridge } from "/motion-sensors.js";
+import { create_keyboard_layout_store } from "/keyboard-layout.js";
 
 let db = null;
 let db_name = "stk_db";
@@ -987,6 +988,10 @@ globalThis.stkMotionSensors = create_motion_sensor_bridge({
       telemetry.flush();
     }
   },
+});
+
+globalThis.stkKeyboardLayout = create_keyboard_layout_store({
+  global_scope: globalThis,
 });
 
 let scoreboard_sharer = create_scoreboard_sharer({

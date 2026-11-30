@@ -27,6 +27,13 @@
 
 #include <iosfwd>
 
+enum KeyboardLayoutPreset
+{
+    KEYBOARD_LAYOUT_UNDEFINED = 0,
+    KEYBOARD_LAYOUT_DEFAULT   = 1,
+    KEYBOARD_LAYOUT_WASD      = 2
+};
+
 /**
   * \brief specialisation of DeviceConfig for keyboard type devices
   * \ingroup config
@@ -40,6 +47,9 @@ public:
     virtual    ~KeyboardConfig() {}
 
     virtual void setDefaultBinds();
+    void         setWasdBinds();
+    void         applyLayoutPreset(KeyboardLayoutPreset preset);
+    bool         isWasdLayout() const;
     virtual void save(std::ofstream& stream);
 
     // ------------------------------------------------------------------------

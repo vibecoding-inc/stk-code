@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<stkgui>
+    <div x="2%" y="2%" width="96%" height="96%" layout="vertical-row" >
+
+        <box width="100%" height="78%" padding="10" layout="vertical-row">
+            <header width="100%" text="Select your preferred keyboard layout" align="center" text_align="center" word_wrap="true"/>
+
+            <spacer height="6%" width="10"/>
+
+            <ribbon id="keyboard_layout" proportion="1" width="100%" align="center">
+                <icon-button id="default" width="128" height="128"
+                        icon="gui/icons/keyboard.png" I18N="Keyboard layout" text="Default STK"/>
+                <icon-button id="wasd" width="128" height="128"
+                        icon="gui/icons/options_input.png" I18N="Keyboard layout" text="WASD"/>
+            </ribbon>
+
+            <spacer height="5%" width="10"/>
+
+            <label id="layout_summary" width="100%" height="16%" text="" text_align="center" word_wrap="true"/>
+
+            <label width="100%" text="You can change this anytime in the pause menu." text_align="center" word_wrap="true"/>
+
+        </box>
+
+        <spacer height="5%" width="10"/>
+
+        <button id="close" text="Apply" align="center"/>
+
+    </div>
+</stkgui>

@@ -73,3 +73,45 @@ void KeyboardConfig::setDefaultBinds()
 }
 
 //------------------------------------------------------------------------------
+
+void KeyboardConfig::setWasdBinds()
+{
+    setBinding(PA_NITRO,       Input::IT_KEYBOARD, IRR_KEY_Q);
+    setBinding(PA_ACCEL,       Input::IT_KEYBOARD, IRR_KEY_W);
+    setBinding(PA_BRAKE,       Input::IT_KEYBOARD, IRR_KEY_S);
+    setBinding(PA_STEER_LEFT,  Input::IT_KEYBOARD, IRR_KEY_A);
+    setBinding(PA_STEER_RIGHT, Input::IT_KEYBOARD, IRR_KEY_D);
+    setBinding(PA_DRIFT,       Input::IT_KEYBOARD, IRR_KEY_LSHIFT);
+    setBinding(PA_RESCUE,      Input::IT_KEYBOARD, IRR_KEY_BACK);
+    setBinding(PA_FIRE,        Input::IT_KEYBOARD, IRR_KEY_SPACE);
+    setBinding(PA_LOOK_BACK,   Input::IT_KEYBOARD, IRR_KEY_E);
+    setBinding(PA_PAUSE_RACE,  Input::IT_KEYBOARD, IRR_KEY_ESCAPE);
+
+    setBinding(PA_MENU_UP,     Input::IT_KEYBOARD, IRR_KEY_UP);
+    setBinding(PA_MENU_DOWN,   Input::IT_KEYBOARD, IRR_KEY_DOWN);
+    setBinding(PA_MENU_LEFT,   Input::IT_KEYBOARD, IRR_KEY_LEFT);
+    setBinding(PA_MENU_RIGHT,  Input::IT_KEYBOARD, IRR_KEY_RIGHT);
+    setBinding(PA_MENU_SELECT, Input::IT_KEYBOARD, IRR_KEY_RETURN);
+    setBinding(PA_MENU_CANCEL, Input::IT_KEYBOARD, IRR_KEY_ESCAPE);
+}
+
+//------------------------------------------------------------------------------
+
+void KeyboardConfig::applyLayoutPreset(KeyboardLayoutPreset preset)
+{
+    if (preset == KEYBOARD_LAYOUT_WASD)
+        setWasdBinds();
+    else
+        setDefaultBinds();
+}
+
+//------------------------------------------------------------------------------
+
+bool KeyboardConfig::isWasdLayout() const
+{
+    return getBinding(PA_ACCEL).getId() == IRR_KEY_W &&
+           getBinding(PA_STEER_LEFT).getId() == IRR_KEY_A &&
+           getBinding(PA_STEER_RIGHT).getId() == IRR_KEY_D;
+}
+
+//------------------------------------------------------------------------------

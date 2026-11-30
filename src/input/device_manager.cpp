@@ -36,6 +36,9 @@
 #include "utils/translation.hpp"
 
 #include <IrrlichtDevice.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #define INPUT_MODE_DEBUG 0
 
@@ -587,6 +590,9 @@ void DeviceManager::save()
         configfile.close();
         file_manager->removeFile(filepath);
         FileUtils::renameU8Path(filepath + "new", filepath);
+#ifdef __EMSCRIPTEN__
+        EM_ASM(if (typeof sync_idbfs === "function") sync_idbfs(););
+#endif
     }
     catch (std::exception& e)
     {
@@ -628,6 +634,25 @@ KeyboardDevice* DeviceManager::getKeyboard(const int i)
     else
         return NULL;
 }
+
+// -----------------------------------------------------------------------------
+void DeviceManager::applyKeyboardLayoutPreset(KeyboardLayoutPreset preset)
+{
+    if (m_keyboard_configs.size() == 0)
+        return;
+    m_keyboard_configs.get(0)->applyLayoutPreset(preset);
+    save();
+}   // applyKeyboardLayoutPreset
+
+// -----------------------------------------------------------------------------
+KeyboardLayoutPreset DeviceManager::getActiveKeyboardLayoutPreset() const
+{
+    if (m_keyboard_configs.size() == 0)
+        return KEYBOARD_LAYOUT_DEFAULT;
+    return m_keyboard_configs[0].isWasdLayout()
+        ? KEYBOARD_LAYOUT_WASD
+        : KEYBOARD_LAYOUT_DEFAULT;
+}   // getActiveKeyboardLayoutPreset
 
 // -----------------------------------------------------------------------------
 

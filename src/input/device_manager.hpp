@@ -136,6 +136,8 @@ public:
     KeyboardDevice*     getKeyboard(const int i);
     KeyboardConfig*     getKeyboardConfig(const int i)      { return m_keyboard_configs.get(i); }
     KeyboardDevice*     getKeyboardFromBtnID(const int btnID);
+    void                applyKeyboardLayoutPreset(KeyboardLayoutPreset preset);
+    KeyboardLayoutPreset getActiveKeyboardLayoutPreset() const;
 
     // ---- Multitouch device ----
     MultitouchDevice*   getMultitouchDevice()    { return m_multitouch_device; }

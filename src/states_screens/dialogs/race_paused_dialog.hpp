@@ -41,6 +41,8 @@ private:
     bool m_self_destroy;
     bool m_from_overworld;
     int m_touch_controls;
+    int m_keyboard_layout;
+    int m_initial_keyboard_layout;
 
     GUIEngine::TextBoxWidget* m_text_box;
 
@@ -49,6 +51,7 @@ private:
     virtual bool onEnterPressed(const irr::core::stringw& text) OVERRIDE;
     
     void updateTouchDeviceIcon();
+    void updateKeyboardLayoutIcon();
 
 protected:
     virtual void loadedFromFile() OVERRIDE;
