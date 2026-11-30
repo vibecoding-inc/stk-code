@@ -184,14 +184,22 @@ void RaceGUIMultitouch::createRaceGUI()
     if (m_device == NULL)
         return;
         
+    bool use_tilt = false;
     if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER)
     {
         m_device->activateAccelerometer();
+        use_tilt = m_device->isAccelerometerActive();
     }
-    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
+    else if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
     {
         m_device->activateAccelerometer();
         m_device->activateGyroscope();
+        use_tilt = m_device->isAccelerometerActive() && m_device->isGyroscopeActive();
+        if (!use_tilt)
+        {
+            m_device->deactivateAccelerometer();
+            m_device->deactivateGyroscope();
+        }
     }
 
     const float scale = UserConfigParams::m_multitouch_scale;
@@ -237,8 +245,7 @@ void RaceGUIMultitouch::createRaceGUI()
 
     m_height = (unsigned int)(2 * col_size + margin / 2);
     
-    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER ||
-        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
+    if (use_tilt)
     {
         m_device->addButton(BUTTON_UP_DOWN,
                     int(steering_accel_x), int(steering_accel_y),

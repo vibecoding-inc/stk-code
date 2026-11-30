@@ -22,6 +22,7 @@ import {
   probe_motion_sensors,
   recommend_quality,
 } from "/telemetry.js";
+import { create_motion_sensor_bridge } from "/motion-sensors.js";
 
 let db = null;
 let db_name = "stk_db";
@@ -175,6 +176,10 @@ function emit_motion_sensor_probe({trigger = "load", request_permission = false}
       request_permission,
     });
     promise.then((report) => {
+      if (globalThis.stkMotionSensors &&
+          typeof globalThis.stkMotionSensors.recordProbeResult === "function") {
+        globalThis.stkMotionSensors.recordProbeResult(report);
+      }
       if (telemetry) {
         telemetry.record({
           level: "info",
@@ -190,6 +195,9 @@ function emit_motion_sensor_probe({trigger = "load", request_permission = false}
 
 function maybe_probe_motion_sensors_on_gesture() {
   if (gesture_sensor_probe_started) return;
+  if (typeof globalThis.stkIsMobileTouch === "function" && !globalThis.stkIsMobileTouch()) {
+    return;
+  }
   let needs_permission =
     (typeof DeviceOrientationEvent !== "undefined" &&
       typeof DeviceOrientationEvent.requestPermission === "function") ||
@@ -964,6 +972,12 @@ globalThis.stkIsMobileTouch = () =>
     global_scope: globalThis,
     navigator_obj: navigator,
   });
+
+globalThis.stkMotionSensors = create_motion_sensor_bridge({
+  global_scope: globalThis,
+  is_mobile_touch: () => globalThis.stkIsMobileTouch(),
+  logger: console,
+});
 
 let scoreboard_sharer = create_scoreboard_sharer({
   get_canvas: () => Module["canvas"],

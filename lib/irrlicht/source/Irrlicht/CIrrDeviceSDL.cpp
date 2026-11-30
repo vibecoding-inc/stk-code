@@ -274,13 +274,29 @@ CIrrDeviceSDL::~CIrrDeviceSDL()
 		SDL_GL_DeleteContext(Context);
 	if (Window)
 		SDL_DestroyWindow(Window);
+#ifdef __EMSCRIPTEN__
+	deactivateAccelerometer();
+	deactivateGyroscope();
+#endif
 	SDL_Quit();
 }
 
 
 bool CIrrDeviceSDL::activateAccelerometer(float updateInterval)
 {
-#if SDL_VERSION_ATLEAST(2, 0, 9)
+#ifdef __EMSCRIPTEN__
+	if (AccelerometerInstance == -1)
+	{
+		int ok = EM_ASM_INT({
+			if (!globalThis.stkMotionSensors ||
+				typeof globalThis.stkMotionSensors.activateAccelerometer !== "function")
+				return 0;
+			return globalThis.stkMotionSensors.activateAccelerometer() ? 1 : 0;
+		});
+		if (ok)
+			AccelerometerInstance = 1;
+	}
+#elif SDL_VERSION_ATLEAST(2, 0, 9)
 	if (AccelerometerInstance == -1 && AccelerometerIndex != -1)
 	{
 		SDL_Sensor* accel = SDL_SensorOpen(AccelerometerIndex);
@@ -294,7 +310,16 @@ bool CIrrDeviceSDL::activateAccelerometer(float updateInterval)
 
 bool CIrrDeviceSDL::deactivateAccelerometer()
 {
-#if SDL_VERSION_ATLEAST(2, 0, 9)
+#ifdef __EMSCRIPTEN__
+	if (AccelerometerInstance == -1)
+		return false;
+	EM_ASM({
+		if (globalThis.stkMotionSensors &&
+			typeof globalThis.stkMotionSensors.deactivateAccelerometer === "function")
+			globalThis.stkMotionSensors.deactivateAccelerometer();
+	});
+	AccelerometerInstance = -1;
+#elif SDL_VERSION_ATLEAST(2, 0, 9)
 	if (AccelerometerInstance == -1)
 		return false;
 	SDL_Sensor* accel = SDL_SensorFromInstanceID(AccelerometerInstance);
@@ -315,13 +340,35 @@ bool CIrrDeviceSDL::isAccelerometerActive()
 
 bool CIrrDeviceSDL::isAccelerometerAvailable()
 {
+#ifdef __EMSCRIPTEN__
+	int available = EM_ASM_INT({
+		if (!globalThis.stkMotionSensors ||
+			typeof globalThis.stkMotionSensors.isAccelerometerAvailable !== "function")
+			return 0;
+		return globalThis.stkMotionSensors.isAccelerometerAvailable() ? 1 : 0;
+	});
+	return available != 0;
+#else
 	return AccelerometerIndex != -1;
+#endif
 }
 
 
 bool CIrrDeviceSDL::activateGyroscope(float updateInterval)
 {
-#if SDL_VERSION_ATLEAST(2, 0, 9)
+#ifdef __EMSCRIPTEN__
+	if (GyroscopeInstance == -1)
+	{
+		int ok = EM_ASM_INT({
+			if (!globalThis.stkMotionSensors ||
+				typeof globalThis.stkMotionSensors.activateGyroscope !== "function")
+				return 0;
+			return globalThis.stkMotionSensors.activateGyroscope() ? 1 : 0;
+		});
+		if (ok)
+			GyroscopeInstance = 1;
+	}
+#elif SDL_VERSION_ATLEAST(2, 0, 9)
 	if (GyroscopeInstance == -1 && GyroscopeIndex != -1)
 	{
 		SDL_Sensor* gyro = SDL_SensorOpen(GyroscopeIndex);
@@ -335,7 +382,16 @@ bool CIrrDeviceSDL::activateGyroscope(float updateInterval)
 
 bool CIrrDeviceSDL::deactivateGyroscope()
 {
-#if SDL_VERSION_ATLEAST(2, 0, 9)
+#ifdef __EMSCRIPTEN__
+	if (GyroscopeInstance == -1)
+		return false;
+	EM_ASM({
+		if (globalThis.stkMotionSensors &&
+			typeof globalThis.stkMotionSensors.deactivateGyroscope === "function")
+			globalThis.stkMotionSensors.deactivateGyroscope();
+	});
+	GyroscopeInstance = -1;
+#elif SDL_VERSION_ATLEAST(2, 0, 9)
 	if (GyroscopeInstance == -1)
 		return false;
 	SDL_Sensor* gyro = SDL_SensorFromInstanceID(GyroscopeInstance);
@@ -356,7 +412,17 @@ bool CIrrDeviceSDL::isGyroscopeActive()
 
 bool CIrrDeviceSDL::isGyroscopeAvailable()
 {
+#ifdef __EMSCRIPTEN__
+	int available = EM_ASM_INT({
+		if (!globalThis.stkMotionSensors ||
+			typeof globalThis.stkMotionSensors.isGyroscopeAvailable !== "function")
+			return 0;
+		return globalThis.stkMotionSensors.isGyroscopeAvailable() ? 1 : 0;
+	});
+	return available != 0;
+#else
 	return GyroscopeIndex != -1;
+#endif
 }
 
 
@@ -1104,6 +1170,36 @@ bool CIrrDeviceSDL::run()
 		} // end switch
 
 	} // end while
+
+#ifdef __EMSCRIPTEN__
+	if (!Close && (AccelerometerInstance != -1 || GyroscopeInstance != -1))
+	{
+		float sensor_data[6] = { 0.0f };
+		int mask = EM_ASM_INT({
+			if (!globalThis.stkMotionSensors ||
+				typeof globalThis.stkMotionSensors.drain !== "function")
+				return 0;
+			return globalThis.stkMotionSensors.drain(HEAPF32, $0 >> 2) | 0;
+		}, sensor_data);
+
+		if ((mask & 1) && AccelerometerInstance != -1)
+		{
+			irrevent.EventType = irr::EET_ACCELEROMETER_EVENT;
+			irrevent.AccelerometerEvent.X = sensor_data[0];
+			irrevent.AccelerometerEvent.Y = sensor_data[1];
+			irrevent.AccelerometerEvent.Z = sensor_data[2];
+			postEventFromUser(irrevent);
+		}
+		if ((mask & 2) && GyroscopeInstance != -1)
+		{
+			irrevent.EventType = irr::EET_GYROSCOPE_EVENT;
+			irrevent.GyroscopeEvent.X = sensor_data[3];
+			irrevent.GyroscopeEvent.Y = sensor_data[4];
+			irrevent.GyroscopeEvent.Z = sensor_data[5];
+			postEventFromUser(irrevent);
+		}
+	}
+#endif
 
 	return !Close;
 }
