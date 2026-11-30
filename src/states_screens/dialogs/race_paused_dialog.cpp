@@ -54,6 +54,9 @@
 #include "utils/translation.hpp"
 
 #include <IrrlichtDevice.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 using namespace GUIEngine;
 using namespace irr::core;
@@ -191,6 +194,13 @@ RacePausedDialog::~RacePausedDialog()
     if (m_touch_controls != UserConfigParams::m_multitouch_controls)
     {
         UserConfigParams::m_multitouch_controls = m_touch_controls;
+#ifdef __EMSCRIPTEN__
+        EM_ASM({
+            if (globalThis.stkMotionSensors &&
+                typeof globalThis.stkMotionSensors.setSavedControlMode === "function")
+                globalThis.stkMotionSensors.setSavedControlMode($0);
+        }, (int)m_touch_controls);
+#endif
         
         if (World::getWorld() && World::getWorld()->getRaceGUI())
         {
@@ -310,26 +320,15 @@ GUIEngine::EventPropagation
             bool accelerometer_available = irrlicht_device->isAccelerometerAvailable();
             bool gyroscope_available = irrlicht_device->isGyroscopeAvailable() && accelerometer_available;
     
-            if (m_touch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL)
+            if (m_touch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
             {
-                m_touch_controls = MULTITOUCH_CONTROLS_ACCELEROMETER;
+                m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
             }
-            else if (m_touch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER)
+            else if (gyroscope_available)
             {
                 m_touch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
             }
-            else if (m_touch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
-            {
-                m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            }
-            
-            if (m_touch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER && 
-                !accelerometer_available)
-            {
-                m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            }
-            else if (m_touch_controls == MULTITOUCH_CONTROLS_GYROSCOPE && 
-                !gyroscope_available)
+            else
             {
                 m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
             }
@@ -538,9 +537,10 @@ void RacePausedDialog::beforeAddingWidgets()
     
     IrrlichtDevice* irrlicht_device = irr_driver->getDevice();
     assert(irrlicht_device != NULL);
-    bool accelerometer_available = irrlicht_device->isAccelerometerAvailable();
+    bool gyroscope_available = irrlicht_device->isGyroscopeAvailable() &&
+        irrlicht_device->isAccelerometerAvailable();
     
-    if (!has_multitouch_gui || !accelerometer_available)
+    if (!has_multitouch_gui || !gyroscope_available)
     {
         GUIEngine::RibbonWidget* backbtn_ribbon =
                             getWidget<GUIEngine::RibbonWidget>("backbtnribbon");

@@ -1920,14 +1920,38 @@ void initRest()
     video::IVideoDriver* driver = device->getVideoDriver();
 
 #ifdef __EMSCRIPTEN__
-    if (device->supportsTouchDevice() &&
-        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_UNDEFINED)
+    if (device->supportsTouchDevice())
     {
+        int saved_mode = EM_ASM_INT({
+            if (!globalThis.stkMotionSensors ||
+                typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
+                return 0;
+            return globalThis.stkMotionSensors.getSavedControlMode() | 0;
+        });
+        bool gyro_available = device->isGyroscopeAvailable() &&
+            device->isAccelerometerAvailable();
+
         UserConfigParams::m_multitouch_draw_gui = true;
-        UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-        UserConfigParams::m_multitouch_auto_acceleration = true;
-        Log::info("main", "Mobile touch controls enabled by default "
-                  "(steering wheel + auto acceleration).");
+
+        if (saved_mode == MULTITOUCH_CONTROLS_GYROSCOPE && gyro_available)
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
+            Log::info("main", "Restored mobile gyroscope controls from localStorage.");
+        }
+        else if (saved_mode == MULTITOUCH_CONTROLS_STEERING_WHEEL)
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+            Log::info("main", "Restored mobile steering wheel controls from localStorage.");
+        }
+        else if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_UNDEFINED ||
+                 UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER ||
+                 (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE && !gyro_available))
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+            UserConfigParams::m_multitouch_auto_acceleration = true;
+            Log::info("main", "Mobile touch controls initialized to steering wheel "
+                      "(gyro_available=%d).", gyro_available ? 1 : 0);
+        }
     }
 #endif
 
@@ -2463,7 +2487,27 @@ int main(int argc, char *argv[])
             {
                 irr_driver->getDevice()->setWindowMinimumSize(480, 480);
             }
-            #ifdef MOBILE_STK
+            #ifdef __EMSCRIPTEN__
+            {
+                IrrlichtDevice* dev = irr_driver->getDevice();
+                if (dev->supportsTouchDevice() &&
+                    dev->isGyroscopeAvailable() &&
+                    dev->isAccelerometerAvailable())
+                {
+                    int saved_mode = EM_ASM_INT({
+                        if (!globalThis.stkMotionSensors ||
+                            typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
+                            return 0;
+                        return globalThis.stkMotionSensors.getSavedControlMode() | 0;
+                    });
+                    if (saved_mode == MULTITOUCH_CONTROLS_UNDEFINED)
+                    {
+                        InitAndroidDialog* init_android = new InitAndroidDialog(0.8f, 0.8f);
+                        GUIEngine::DialogQueue::get()->pushDialog(init_android);
+                    }
+                }
+            }
+            #elif defined(MOBILE_STK)
             if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_UNDEFINED)
             {
                 bool android_tv = false;

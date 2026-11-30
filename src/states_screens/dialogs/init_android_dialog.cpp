@@ -29,11 +29,30 @@
 
 #include <IrrlichtDevice.h>
 #include <IGUIEnvironment.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 using namespace GUIEngine;
 using namespace irr;
 using namespace irr::core;
 using namespace irr::gui;
+
+namespace
+{
+void saveControlModeToBrowserStorage(int mode)
+{
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        if (globalThis.stkMotionSensors &&
+            typeof globalThis.stkMotionSensors.setSavedControlMode === "function")
+            globalThis.stkMotionSensors.setSavedControlMode($0);
+    }, mode);
+#else
+    (void)mode;
+#endif
+}
+}   // namespace
 
 // -----------------------------------------------------------------------------
 
@@ -66,29 +85,17 @@ void InitAndroidDialog::beforeAddingWidgets()
     accelerometer_available = irrlicht_device->isAccelerometerAvailable();
     gyroscope_available = irrlicht_device->isGyroscopeAvailable() && accelerometer_available;
 
-    if (!accelerometer_available)
-    {
-        RibbonWidget* control_type = getWidget<RibbonWidget>("control_type");
-        assert(control_type != NULL);
-
-        int index = control_type->findItemNamed("accelerometer");
-        Widget* accelerometer = &control_type->getChildren()[index];
-        accelerometer->setActive(false);
-        
-        if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER)
-        {
-            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-        }
-    }
+    RibbonWidget* control_type = getWidget<RibbonWidget>("control_type");
+    assert(control_type != NULL);
 
     if (!gyroscope_available)
     {
-        RibbonWidget* control_type = getWidget<RibbonWidget>("control_type");
-        assert(control_type != NULL);
-
         int index = control_type->findItemNamed("gyroscope");
-        Widget* gyroscope = &control_type->getChildren()[index];
-        gyroscope->setActive(false);
+        if (index != -1)
+        {
+            Widget* gyroscope = &control_type->getChildren()[index];
+            gyroscope->setActive(false);
+        }
         
         if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
         {
@@ -112,14 +119,16 @@ GUIEngine::EventPropagation InitAndroidDialog::processEvent(
 
         const std::string& selected = control_type->getSelectionIDString(
                                                         PLAYER_ID_GAME_MASTER);
+        CheckBoxWidget* auto_accel = getWidget<CheckBoxWidget>("auto_acceleration");
         if (selected == "steering_wheel")
         {
-            getWidget<CheckBoxWidget>("auto_acceleration")->setActive(true);
+            auto_accel->setActive(true);
+            auto_accel->setState(UserConfigParams::m_multitouch_auto_acceleration);
         }
         else
         {
-            getWidget<CheckBoxWidget>("auto_acceleration")->setState(false);
-            getWidget<CheckBoxWidget>("auto_acceleration")->setActive(false);
+            auto_accel->setState(false);
+            auto_accel->setActive(false);
         }
     }
     else if (eventSource == "close")
@@ -135,22 +144,18 @@ GUIEngine::EventPropagation InitAndroidDialog::processEvent(
         if (!selected_widget->isActivated())
             return GUIEngine::EVENT_BLOCK;
         
-        if (selected == "steering_wheel")
-        {
-            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            UserConfigParams::m_multitouch_auto_acceleration = getWidget<CheckBoxWidget>("auto_acceleration")->getState();
-        }
-        else if (selected == "accelerometer")
-        {
-            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_ACCELEROMETER;
-            UserConfigParams::m_multitouch_auto_acceleration = false;
-        }
-        else if (selected == "gyroscope")
+        if (selected == "gyroscope")
         {
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
-            UserConfigParams::m_multitouch_auto_acceleration = false;
+        }
+        else
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+            UserConfigParams::m_multitouch_auto_acceleration =
+                getWidget<CheckBoxWidget>("auto_acceleration")->getState();
         }
         
+        saveControlModeToBrowserStorage(UserConfigParams::m_multitouch_controls);
         user_config->saveConfig();
         
         ModalDialog::dismiss();
@@ -166,25 +171,22 @@ void InitAndroidDialog::updateValues()
 {
     RibbonWidget* control_type = getWidget<RibbonWidget>("control_type");
     assert(control_type != NULL);
+    CheckBoxWidget* auto_accel = getWidget<CheckBoxWidget>("auto_acceleration");
     
-    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER)
-    {
-        int id = control_type->findItemNamed("accelerometer");
-        control_type->setSelection(id, PLAYER_ID_GAME_MASTER);
-        getWidget<CheckBoxWidget>("auto_acceleration")->setActive(false);
-    }
-    else if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
+    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
     {
         int id = control_type->findItemNamed("gyroscope");
         control_type->setSelection(id, PLAYER_ID_GAME_MASTER);
-        getWidget<CheckBoxWidget>("auto_acceleration")->setActive(false);
+        auto_accel->setState(false);
+        auto_accel->setActive(false);
     }
     else
     {
         int id = control_type->findItemNamed("steering_wheel");
         control_type->setSelection(id, PLAYER_ID_GAME_MASTER);
+        auto_accel->setActive(true);
+        auto_accel->setState(UserConfigParams::m_multitouch_auto_acceleration);
     }
-    getWidget<CheckBoxWidget>("auto_acceleration")->setState(false);
 }
 
 // -----------------------------------------------------------------------------
@@ -192,6 +194,7 @@ void InitAndroidDialog::updateValues()
 bool InitAndroidDialog::onEscapePressed()
 {
     UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+    saveControlModeToBrowserStorage(UserConfigParams::m_multitouch_controls);
     user_config->saveConfig();
     ModalDialog::dismiss();
     return true;

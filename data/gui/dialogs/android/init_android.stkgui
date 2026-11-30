@@ -8,12 +8,10 @@
             <spacer height="7%" width="10"/>
 
             <ribbon id="control_type" proportion="1" width="100%" align="center">
-                <icon-button id="accelerometer" width="128" height="128"
-                        icon="gui/icons/android/accelerator_icon.png" I18N="Control type" text="Accelerometer"/>
-                <icon-button id="gyroscope" width="128" height="128"
-                        icon="gui/icons/android/gyroscope_icon.png" I18N="Control type" text="Gyroscope"/>
                 <icon-button id="steering_wheel" width="128" height="128" 
                         icon="gui/icons/android/steering_wheel.png" I18N="Control type" text="Steering wheel"/>
+                <icon-button id="gyroscope" width="128" height="128"
+                        icon="gui/icons/android/gyroscope_icon.png" I18N="Control type" text="Gyroscope"/>
             </ribbon>
 
             <spacer height="6%" width="10"/>
@@ -24,7 +22,7 @@
                 <checkbox width="7%" height="100%" id="auto_acceleration"/>
             </div>
 
-            <label width="100%" text="You can change it later in touch device settings." text_align="left" word_wrap="true"/>
+            <label width="100%" text="You can change this anytime in the pause menu." text_align="center" word_wrap="true"/>
 
         </box>
 

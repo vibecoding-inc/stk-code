@@ -20,6 +20,10 @@
 //   drops.
 
 const DEG_TO_RAD = Math.PI / 180;
+export const CONTROL_MODE_STORAGE_KEY = "stk_mobile_control_mode";
+const MULTITOUCH_CONTROLS_UNDEFINED = 0;
+const MULTITOUCH_CONTROLS_STEERING_WHEEL = 1;
+const MULTITOUCH_CONTROLS_GYROSCOPE = 3;
 
 export function detect_ios_device(navigator_obj = typeof navigator !== "undefined" ? navigator : null) {
   try {
@@ -108,12 +112,57 @@ export function normalize_gyroscope_sample({alpha, beta, gamma} = {}) {
 export function create_motion_sensor_bridge({
   global_scope = typeof globalThis !== "undefined" ? globalThis : {},
   is_mobile_touch = () => false,
+  storage,
   logger = console,
 } = {}) {
   let scope = global_scope || {};
   let accel_available = false;
   let gyro_available = false;
   let permission_denied = false;
+
+  function resolve_storage() {
+    if (storage !== undefined) return storage;
+    try {
+      return scope && scope.localStorage ? scope.localStorage : null;
+    }
+    catch {
+      return null;
+    }
+  }
+
+  function getSavedControlMode() {
+    try {
+      let store = resolve_storage();
+      if (!store || typeof store.getItem !== "function") {
+        return MULTITOUCH_CONTROLS_UNDEFINED;
+      }
+      let raw = store.getItem(CONTROL_MODE_STORAGE_KEY);
+      if (raw === "gyroscope") return MULTITOUCH_CONTROLS_GYROSCOPE;
+      if (raw === "steering_wheel") return MULTITOUCH_CONTROLS_STEERING_WHEEL;
+    }
+    catch {}
+    return MULTITOUCH_CONTROLS_UNDEFINED;
+  }
+
+  function setSavedControlMode(mode) {
+    try {
+      let store = resolve_storage();
+      if (!store || typeof store.setItem !== "function") return false;
+      let value = null;
+      if (mode === MULTITOUCH_CONTROLS_GYROSCOPE || mode === "gyroscope") {
+        value = "gyroscope";
+      }
+      else if (mode === MULTITOUCH_CONTROLS_STEERING_WHEEL || mode === "steering_wheel") {
+        value = "steering_wheel";
+      }
+      if (!value) return false;
+      store.setItem(CONTROL_MODE_STORAGE_KEY, value);
+      return true;
+    }
+    catch {
+      return false;
+    }
+  }
 
   let accel_active = false;
   let gyro_active = false;
@@ -323,6 +372,8 @@ export function create_motion_sensor_bridge({
 
   return {
     recordProbeResult,
+    getSavedControlMode,
+    setSavedControlMode,
     isAccelerometerAvailable,
     isGyroscopeAvailable,
     activateAccelerometer,

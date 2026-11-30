@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CONTROL_MODE_STORAGE_KEY,
   create_motion_sensor_bridge,
   detect_ios_device,
   get_screen_orientation_angle,
@@ -195,4 +196,51 @@ test("bridge disables availability when permission is denied", () => {
   bridge.recordProbeResult({motion_permission: "denied"});
   assert.equal(bridge.isAccelerometerAvailable(), false);
   assert.equal(bridge.isGyroscopeAvailable(), false);
+});
+
+test("bridge persists steering wheel and gyroscope control mode in localStorage", () => {
+  let store = new Map();
+  let fake_storage = {
+    getItem(k) {
+      return store.has(k) ? store.get(k) : null;
+    },
+    setItem(k, v) {
+      store.set(k, String(v));
+    },
+  };
+  let {scope} = make_scope({localStorage: fake_storage});
+  let bridge = create_motion_sensor_bridge({
+    global_scope: scope,
+    is_mobile_touch: () => true,
+  });
+
+  // Unset initially -> 0 (UNDEFINED, triggers first-run picker)
+  assert.equal(bridge.getSavedControlMode(), 0);
+
+  assert.equal(bridge.setSavedControlMode(3), true);
+  assert.equal(store.get(CONTROL_MODE_STORAGE_KEY), "gyroscope");
+  assert.equal(bridge.getSavedControlMode(), 3);
+
+  assert.equal(bridge.setSavedControlMode(1), true);
+  assert.equal(store.get(CONTROL_MODE_STORAGE_KEY), "steering_wheel");
+  assert.equal(bridge.getSavedControlMode(), 1);
+
+  // Invalid / unsupported values (like 2 = accelerometer) are ignored.
+  assert.equal(bridge.setSavedControlMode(2), false);
+  assert.equal(bridge.getSavedControlMode(), 1);
+
+  // Throwing localStorage fails open cleanly.
+  let broken_bridge = create_motion_sensor_bridge({
+    global_scope: {},
+    storage: {
+      getItem() {
+        throw new Error("SecurityError");
+      },
+      setItem() {
+        throw new Error("SecurityError");
+      },
+    },
+  });
+  assert.equal(broken_bridge.getSavedControlMode(), 0);
+  assert.equal(broken_bridge.setSavedControlMode(3), false);
 });
