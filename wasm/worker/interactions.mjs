@@ -3,8 +3,8 @@
 // Handles:
 //   - Type 1: PING (Discord endpoint verification)
 //   - Type 4: APPLICATION_COMMAND_AUTOCOMPLETE (/timetrial track autocomplete)
-//   - Type 2: APPLICATION_COMMAND (/timetrial -> creates challenge embed + Play button)
-//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id> -> stores pending launch, returns LAUNCH_ACTIVITY)
+//   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel)
+//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>)
 
 import { verify_discord_signature } from "./discord-verify.mjs";
 import {
@@ -16,9 +16,19 @@ import {
   DEFAULT_DIFFICULTY,
 } from "./tracks.mjs";
 import {
+  DAILY_TIMEZONE,
+  generate_daily_challenge,
+  get_daily_window_ms,
+  get_vienna_day_key,
+  is_valid_day_key,
+  resolve_day_input,
+} from "./daily.mjs";
+import {
   upsert_user,
   ensure_scope_member,
   query_scope_leaderboard,
+  query_daily_scope_leaderboard,
+  is_daily_challenge,
   ensure_podium_image,
   edit_message_via_webhook,
   build_challenge_embed,
@@ -41,6 +51,92 @@ const RESPONSE_TYPE = {
 
 const PENDING_LAUNCH_TTL_MS = 3 * 60 * 1000; // 3 minutes for Activity iframe boot
 const INTERACTION_TOKEN_TTL_MS = 14 * 60 * 1000; // 14 min (Discord expires at 15 min)
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+const PERM_ADMINISTRATOR = 0x8n;
+const PERM_MANAGE_CHANNELS = 0x10n;
+
+function has_manage_channels_permission(interaction) {
+  let raw = interaction && interaction.member && interaction.member.permissions;
+  if (raw === undefined || raw === null) return false;
+  try {
+    let bits = BigInt(String(raw));
+    return (bits & PERM_ADMINISTRATOR) !== 0n || (bits & PERM_MANAGE_CHANNELS) !== 0n;
+  }
+  catch {
+    return false;
+  }
+}
+
+async function resolve_podium_image_for_interaction({
+  env,
+  ctx,
+  challenge,
+  leaderboard,
+  public_origin,
+  interaction_token,
+  components,
+  embed_options = {},
+  podium_wait_ms,
+  fetch_impl,
+}) {
+  if (!env.REPLAYS) return null;
+
+  let render_promise = ensure_podium_image({
+    env,
+    challenge,
+    leaderboard,
+    public_origin,
+  }).catch(() => null);
+
+  const TIMED_OUT = Symbol("podium_timeout");
+  let timer_id;
+  let raced = await Promise.race([
+    render_promise,
+    new Promise((resolve) => {
+      timer_id = setTimeout(() => resolve(TIMED_OUT), podium_wait_ms);
+    }),
+  ]);
+  clearTimeout(timer_id);
+
+  if (raced !== TIMED_OUT) {
+    return raced;
+  }
+
+  if (env.DISCORD_CLIENT_ID && interaction_token) {
+    // Render is still in flight; respond within Discord's 3s window and
+    // PATCH @original with the podium image as soon as it finishes.
+    let followup_update = (async () => {
+      let late_url = await render_promise;
+      if (!late_url) return;
+      try {
+        await edit_message_via_webhook({
+          app_id: env.DISCORD_CLIENT_ID,
+          interaction_token,
+          message_id: null,
+          payload: {
+            embeds: [
+              build_challenge_embed(challenge, leaderboard, {
+                ...embed_options,
+                podium_image_url: late_url,
+              }),
+            ],
+            components,
+          },
+          fetch_impl,
+        });
+      }
+      catch {
+        // Fail-open on background embed update
+      }
+    })();
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(followup_update);
+    }
+  }
+
+  return null;
+}
 
 function json_response(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -87,7 +183,14 @@ function get_option(options, name) {
   return opt ? opt.value : undefined;
 }
 
-export async function handleInteractions({request, env, ctx, fetch_impl = fetch, podium_wait_ms = 1500}) {
+export async function handleInteractions({
+  request,
+  env,
+  ctx,
+  fetch_impl = fetch,
+  podium_wait_ms = 1500,
+  now_ms = Date.now(),
+}) {
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", {status: 405});
   }
@@ -142,10 +245,12 @@ export async function handleInteractions({request, env, ctx, fetch_impl = fetch,
     });
   }
 
-  // 3. Slash command: /timetrial
+  // 3. Slash commands: /timetrial, /daily, /daily-channel
   if (interaction.type === INTERACTION_TYPE.APPLICATION_COMMAND) {
     let data = interaction.data || {};
-    if (data.name !== "timetrial") {
+    let cmd_name = data.name;
+
+    if (cmd_name !== "timetrial" && cmd_name !== "daily" && cmd_name !== "daily-channel") {
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {content: "Unknown command.", flags: 64},
@@ -168,6 +273,253 @@ export async function handleInteractions({request, env, ctx, fetch_impl = fetch,
       });
     }
 
+    let now = now_ms;
+    await upsert_user(env.TIME_TRIALS_DB, user, now);
+    await ensure_scope_member(env.TIME_TRIALS_DB, {
+      scope_type: scope.scope_type,
+      scope_id: scope.scope_id,
+      user_id: user.user_id,
+      guild_nick: user.guild_nick,
+      guild_avatar: user.guild_avatar,
+      update_guild_profile: scope.scope_type === "guild",
+    }, now);
+
+    // --- /daily-channel ---
+    if (cmd_name === "daily-channel") {
+      if (scope.scope_type !== "guild") {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            content: "Automatic midnight Daily posts can only be configured in a Discord server.",
+            flags: 64,
+          },
+        });
+      }
+      if (
+        interaction.authorizing_integration_owners &&
+        !interaction.authorizing_integration_owners["0"]
+      ) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            content: "To enable automatic midnight Daily posts, please install the SuperTuxKart app to this server (not only to your user account).",
+            flags: 64,
+          },
+        });
+      }
+      if (!has_manage_channels_permission(interaction)) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            content: "You need the **Manage Channels** permission to configure Daily Time Trial auto-posting.",
+            flags: 64,
+          },
+        });
+      }
+
+      let existing = await env.TIME_TRIALS_DB
+        .prepare("SELECT * FROM daily_subscriptions WHERE guild_id = ?")
+        .bind(scope.scope_id)
+        .first();
+
+      let raw_enabled = get_option(data.options, "enabled");
+      let enabled = raw_enabled === undefined ? true : Boolean(raw_enabled);
+      let raw_channel = get_option(data.options, "channel");
+      let target_channel_id = raw_channel
+        ? String(raw_channel)
+        : (existing && existing.channel_id) || scope.channel_id;
+      let raw_announce = get_option(data.options, "announce_first");
+      let announce_first =
+        raw_announce !== undefined
+          ? (raw_announce ? 1 : 0)
+          : (existing ? Number(existing.announce_first) : 1);
+
+      if (enabled && env.DISCORD_BOT_TOKEN) {
+        try {
+          let check_resp = await fetch_impl(
+            `${DISCORD_API_BASE}/channels/${encodeURIComponent(target_channel_id)}`,
+            {headers: {Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`}}
+          );
+          if (check_resp.status === 403 || check_resp.status === 404) {
+            return json_response({
+              type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: {
+                content: `I cannot access <#${target_channel_id}>. Please make sure the SuperTuxKart bot is in this server and has **View Channel**, **Send Messages**, and **Embed Links** permissions in that channel.`,
+                flags: 64,
+              },
+            });
+          }
+        }
+        catch {
+          // Fail-open on transient Discord API check errors
+        }
+      }
+
+      await env.TIME_TRIALS_DB
+        .prepare(
+          `INSERT INTO daily_subscriptions (
+             guild_id, channel_id, enabled, announce_first,
+             last_posted_date, last_challenge_id, last_message_id,
+             updated_by, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(guild_id) DO UPDATE SET
+             channel_id = excluded.channel_id,
+             enabled = excluded.enabled,
+             announce_first = excluded.announce_first,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          scope.scope_id,
+          target_channel_id,
+          enabled ? 1 : 0,
+          announce_first,
+          existing ? existing.last_posted_date : null,
+          existing ? existing.last_challenge_id : null,
+          existing ? existing.last_message_id : null,
+          user.user_id,
+          now
+        )
+        .run();
+
+      let msg = enabled
+        ? `✅ Daily Time Trial auto-posting **enabled** in <#${target_channel_id}> (daily rollover at **00:00 ${DAILY_TIMEZONE}**; #1 announcements: **${announce_first ? "on" : "off"}**).`
+        : `🛑 Daily Time Trial auto-posting **disabled** for this server (#1 announcements: **${announce_first ? "on" : "off"}**). You can still play anytime with \`/daily\`.`;
+
+      return json_response({
+        type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: {content: msg, flags: 64},
+      });
+    }
+
+    // --- /daily ---
+    if (cmd_name === "daily") {
+      let raw_day = get_option(data.options, "day");
+      let resolved = resolve_day_input(raw_day, now);
+      if (resolved.error || !resolved.day_key) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: resolved.error || "Invalid day.", flags: 64},
+        });
+      }
+
+      let daily_cfg = await generate_daily_challenge(resolved.day_key);
+      let leaderboard = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        day_key: resolved.day_key,
+        limit: 10,
+      });
+
+      let challenge;
+      let components;
+      let embed_options = {};
+
+      if (resolved.is_today) {
+        let challenge_id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+        challenge = {
+          challenge_id,
+          scope_type: scope.scope_type,
+          scope_id: scope.scope_id,
+          channel_id: scope.channel_id,
+          message_id: null,
+          track: daily_cfg.track,
+          difficulty: daily_cfg.difficulty,
+          laps: daily_cfg.laps,
+          reverse: daily_cfg.reverse ? 1 : 0,
+          created_by: user.user_id,
+          created_at: now,
+          interaction_token: interaction.token || null,
+          token_expires_at: interaction.token ? now + INTERACTION_TOKEN_TTL_MS : 0,
+          challenge_type: "daily",
+          day_key: daily_cfg.day_key,
+          kart_rule_type: daily_cfg.kart_rule_type,
+          kart_rule_value: daily_cfg.kart_rule_value,
+        };
+
+        await env.TIME_TRIALS_DB
+          .prepare(
+            `INSERT INTO challenges (
+               challenge_id, scope_type, scope_id, channel_id, message_id,
+               track, difficulty, laps, reverse, created_by, created_at,
+               interaction_token, token_expires_at,
+               challenge_type, day_key, kart_rule_type, kart_rule_value
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            challenge.challenge_id,
+            challenge.scope_type,
+            challenge.scope_id,
+            challenge.channel_id,
+            challenge.message_id,
+            challenge.track,
+            challenge.difficulty,
+            challenge.laps,
+            challenge.reverse,
+            challenge.created_by,
+            challenge.created_at,
+            challenge.interaction_token,
+            challenge.token_expires_at,
+            challenge.challenge_type,
+            challenge.day_key,
+            challenge.kart_rule_type,
+            challenge.kart_rule_value
+          )
+          .run();
+
+        components = build_challenge_components(challenge_id, {
+          is_daily: true,
+          day_key: daily_cfg.day_key,
+        });
+      }
+      else {
+        challenge = {
+          challenge_id: `daily-${daily_cfg.day_key}`,
+          scope_type: scope.scope_type,
+          scope_id: scope.scope_id,
+          channel_id: scope.channel_id,
+          track: daily_cfg.track,
+          difficulty: daily_cfg.difficulty,
+          laps: daily_cfg.laps,
+          reverse: daily_cfg.reverse ? 1 : 0,
+          challenge_type: "daily",
+          day_key: daily_cfg.day_key,
+          kart_rule_type: daily_cfg.kart_rule_type,
+          kart_rule_value: daily_cfg.kart_rule_value,
+        };
+        embed_options = {is_final: true};
+        components = [];
+      }
+
+      let public_origin = new URL(request.url).origin;
+      let podium_image_url = await resolve_podium_image_for_interaction({
+        env,
+        ctx,
+        challenge,
+        leaderboard,
+        public_origin,
+        interaction_token: interaction.token,
+        components,
+        embed_options,
+        podium_wait_ms,
+        fetch_impl,
+      });
+
+      return json_response({
+        type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: {
+          embeds: [
+            build_challenge_embed(challenge, leaderboard, {
+              ...embed_options,
+              podium_image_url,
+            }),
+          ],
+          components,
+        },
+      });
+    }
+
+    // --- /timetrial ---
     let track_id = get_option(data.options, "track");
     let track = get_track(track_id);
     if (!track) {
@@ -183,18 +535,7 @@ export async function handleInteractions({request, env, ctx, fetch_impl = fetch,
     let difficulty = raw_diff === undefined ? DEFAULT_DIFFICULTY : Math.max(0, Math.min(3, Math.round(Number(raw_diff))));
     let reverse = Boolean(get_option(data.options, "reverse"));
 
-    let now = Date.now();
     let challenge_id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-
-    await upsert_user(env.TIME_TRIALS_DB, user, now);
-    await ensure_scope_member(env.TIME_TRIALS_DB, {
-      scope_type: scope.scope_type,
-      scope_id: scope.scope_id,
-      user_id: user.user_id,
-      guild_nick: user.guild_nick,
-      guild_avatar: user.guild_avatar,
-      update_guild_profile: scope.scope_type === "guild",
-    }, now);
 
     let challenge = {
       challenge_id,
@@ -248,69 +589,118 @@ export async function handleInteractions({request, env, ctx, fetch_impl = fetch,
     });
 
     let public_origin = new URL(request.url).origin;
-    let podium_image_url = null;
-    if (env.REPLAYS) {
-      let render_promise = ensure_podium_image({
-        env,
-        challenge,
-        leaderboard,
-        public_origin,
-      }).catch(() => null);
-
-      const TIMED_OUT = Symbol("podium_timeout");
-      let timer_id;
-      let raced = await Promise.race([
-        render_promise,
-        new Promise((resolve) => {
-          timer_id = setTimeout(() => resolve(TIMED_OUT), podium_wait_ms);
-        }),
-      ]);
-      clearTimeout(timer_id);
-
-      if (raced !== TIMED_OUT) {
-        podium_image_url = raced;
-      }
-      else if (env.DISCORD_CLIENT_ID && interaction.token) {
-        // Render is still in flight; respond within Discord's 3s window and
-        // PATCH @original with the podium image as soon as it finishes.
-        let followup_update = (async () => {
-          let late_url = await render_promise;
-          if (!late_url) return;
-          try {
-            await edit_message_via_webhook({
-              app_id: env.DISCORD_CLIENT_ID,
-              interaction_token: interaction.token,
-              message_id: null,
-              payload: {
-                embeds: [build_challenge_embed(challenge, leaderboard, {podium_image_url: late_url})],
-                components: build_challenge_components(challenge_id),
-              },
-              fetch_impl,
-            });
-          }
-          catch {
-            // Fail-open on background embed update
-          }
-        })();
-
-        if (ctx && typeof ctx.waitUntil === "function") {
-          ctx.waitUntil(followup_update);
-        }
-      }
-    }
+    let components = build_challenge_components(challenge_id);
+    let podium_image_url = await resolve_podium_image_for_interaction({
+      env,
+      ctx,
+      challenge,
+      leaderboard,
+      public_origin,
+      interaction_token: interaction.token,
+      components,
+      podium_wait_ms,
+      fetch_impl,
+    });
 
     return json_response({
       type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
       data: {
         embeds: [build_challenge_embed(challenge, leaderboard, {podium_image_url})],
-        components: build_challenge_components(challenge_id),
+        components,
       },
     });
   }
 
-  // 4. Button click: Play Time Trial -> LAUNCH_ACTIVITY (type 12)
+  // 4. Button clicks: Yesterday's Results (ephemeral) or Play Time Trial / Play Daily (LAUNCH_ACTIVITY)
   if (interaction.type === INTERACTION_TYPE.MESSAGE_COMPONENT) {
     let custom_id = String((interaction.data && interaction.data.custom_id) || "");
+
+    if (custom_id.startsWith("tt:daily_results:")) {
+      let day_key = custom_id.slice("tt:daily_results:".length).trim();
+      let now = now_ms;
+      let today = get_vienna_day_key(now);
+      if (!is_valid_day_key(day_key) || day_key > today) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Invalid Daily results date.", flags: 64},
+        });
+      }
+      if (!env.TIME_TRIALS_DB) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Time Trials database is not configured yet.", flags: 64},
+        });
+      }
+      let user = get_interaction_user(interaction);
+      let scope = get_interaction_scope(interaction);
+      if (!user || !scope) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Could not determine Discord user or channel context.", flags: 64},
+        });
+      }
+
+      await upsert_user(env.TIME_TRIALS_DB, user, now);
+      await ensure_scope_member(env.TIME_TRIALS_DB, {
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        user_id: user.user_id,
+        guild_nick: user.guild_nick,
+        guild_avatar: user.guild_avatar,
+        update_guild_profile: scope.scope_type === "guild",
+      }, now);
+
+      let daily_cfg = await generate_daily_challenge(day_key);
+      let leaderboard = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        day_key,
+        limit: 10,
+      });
+
+      let virtual_challenge = {
+        challenge_id: `daily-${day_key}`,
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        channel_id: scope.channel_id,
+        track: daily_cfg.track,
+        difficulty: daily_cfg.difficulty,
+        laps: daily_cfg.laps,
+        reverse: daily_cfg.reverse ? 1 : 0,
+        challenge_type: "daily",
+        day_key,
+        kart_rule_type: daily_cfg.kart_rule_type,
+        kart_rule_value: daily_cfg.kart_rule_value,
+      };
+      let is_final = day_key < today;
+      let public_origin = new URL(request.url).origin;
+      let podium_image_url = await resolve_podium_image_for_interaction({
+        env,
+        ctx,
+        challenge: virtual_challenge,
+        leaderboard,
+        public_origin,
+        interaction_token: interaction.token,
+        components: [],
+        embed_options: {is_final},
+        podium_wait_ms,
+        fetch_impl,
+      });
+
+      return json_response({
+        type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: {
+          embeds: [
+            build_challenge_embed(virtual_challenge, leaderboard, {
+              is_final,
+              podium_image_url,
+            }),
+          ],
+          flags: 64, // Ephemeral
+        },
+      });
+    }
+
     if (!custom_id.startsWith("tt:play:")) {
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
@@ -325,7 +715,26 @@ export async function handleInteractions({request, env, ctx, fetch_impl = fetch,
     let interaction_token = String(interaction.token || "");
 
     if (env.TIME_TRIALS_DB && user && scope && challenge_id) {
-      let now = Date.now();
+      let now = now_ms;
+
+      let existing_challenge = await env.TIME_TRIALS_DB
+        .prepare("SELECT * FROM challenges WHERE challenge_id = ?")
+        .bind(challenge_id)
+        .first();
+
+      if (existing_challenge && is_daily_challenge(existing_challenge)) {
+        let {expires_at_ms} = get_daily_window_ms(existing_challenge.day_key);
+        if (now >= expires_at_ms) {
+          return json_response({
+            type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: {
+              content: "⏰ That Daily Time Trial has ended! Run `/daily` to play today's challenge.",
+              flags: 64,
+            },
+          });
+        }
+      }
+
       await upsert_user(env.TIME_TRIALS_DB, user, now);
       await ensure_scope_member(env.TIME_TRIALS_DB, {
         scope_type: scope.scope_type,

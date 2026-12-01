@@ -50,6 +50,50 @@ export const COMMANDS = [
       },
     ],
   },
+  {
+    name: "daily",
+    description: "Play today's global Daily Time Trial or view a past day's results",
+    type: 1, // CHAT_INPUT
+    integration_types: [0, 1], // GUILD_INSTALL, USER_INSTALL
+    contexts: [0, 1, 2], // GUILD, BOT_DM, PRIVATE_CHANNEL
+    options: [
+      {
+        name: "day",
+        description: "Day to show: today, yesterday, or YYYY-MM-DD (default: today)",
+        type: 3, // STRING
+        required: false,
+      },
+    ],
+  },
+  {
+    name: "daily-channel",
+    description: "Configure automatic midnight Daily Time Trial posts in this server",
+    type: 1, // CHAT_INPUT
+    default_member_permissions: "16", // MANAGE_CHANNELS (1 << 4)
+    integration_types: [0], // GUILD_INSTALL only (scheduled posting requires bot in guild)
+    contexts: [0], // GUILD only
+    options: [
+      {
+        name: "enabled",
+        description: "Enable or disable automatic midnight Daily posts (default: true)",
+        type: 5, // BOOLEAN
+        required: false,
+      },
+      {
+        name: "channel",
+        description: "Channel for midnight Daily posts (default: current channel)",
+        type: 7, // CHANNEL
+        channel_types: [0, 5], // GUILD_TEXT, GUILD_ANNOUNCEMENT
+        required: false,
+      },
+      {
+        name: "announce_first",
+        description: "Announce new #1 Daily records in chat (default: true)",
+        type: 5, // BOOLEAN
+        required: false,
+      },
+    ],
+  },
 ];
 
 export async function register_commands({

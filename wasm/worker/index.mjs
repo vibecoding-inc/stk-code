@@ -10,6 +10,7 @@ import { handleShareAttachment } from "./share-attachment.mjs";
 import { handleInteractions } from "./interactions.mjs";
 import { handleTimeTrials } from "./time-trials.mjs";
 import { handleMatches } from "./matches.mjs";
+import { handleDailyCron } from "./daily-cron.mjs";
 
 export default {
   async fetch(request, env, ctx) {
@@ -44,5 +45,20 @@ export default {
 
     // Fall back to the static assets for anything else.
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(event, env, ctx) {
+    let work = handleDailyCron({
+      env,
+      now_ms: event && typeof event.scheduledTime === "number" ? event.scheduledTime : Date.now(),
+    }).then((summary) => {
+      console.log(JSON.stringify({event: "daily_cron", ...summary}));
+    });
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(work);
+    }
+    else {
+      await work;
+    }
   },
 };

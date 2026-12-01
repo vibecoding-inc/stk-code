@@ -12,6 +12,12 @@ import {
   format_time_ms,
   format_kart_name,
 } from "./tracks.mjs";
+import {
+  format_kart_rule_label,
+  get_daily_number,
+  get_daily_window_ms,
+  shift_day_key,
+} from "./daily.mjs";
 
 const MAX_REPLAY_BYTES = 512 * 1024; // 512 KiB gzipped
 const MAX_GHOSTS_RETURNED = 20;
@@ -180,15 +186,84 @@ export async function query_scope_leaderboard(
   };
 }
 
+export function is_daily_challenge(challenge) {
+  return Boolean(
+    challenge &&
+    challenge.challenge_type === "daily" &&
+    typeof challenge.day_key === "string" &&
+    challenge.day_key.length > 0
+  );
+}
+
+/**
+ * Queries the scope leaderboard for a specific global Daily Challenge date (`day_key`).
+ * Joins scope_members with daily_runs using the same guild/DM privacy boundary as user_pbs.
+ */
+export async function query_daily_scope_leaderboard(
+  db,
+  {scope_type, scope_id, day_key, limit = 50}
+) {
+  let rows_result = await db
+    .prepare(
+      `SELECT u.user_id, u.display_name, u.username, u.avatar,
+              sm.guild_nick, sm.guild_avatar,
+              p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
+       FROM scope_members sm
+       INNER JOIN daily_runs p
+         ON p.user_id = sm.user_id
+        AND p.day_key = ?
+       INNER JOIN users u
+         ON u.user_id = sm.user_id
+       WHERE sm.scope_type = ? AND sm.scope_id = ?
+       ORDER BY p.time_ms ASC, p.updated_at ASC
+       LIMIT ?`
+    )
+    .bind(day_key, scope_type, scope_id, limit)
+    .all();
+
+  let count_row = await db
+    .prepare(
+      `SELECT COUNT(*) AS total
+       FROM scope_members sm
+       INNER JOIN daily_runs p
+         ON p.user_id = sm.user_id
+        AND p.day_key = ?
+       WHERE sm.scope_type = ? AND sm.scope_id = ?`
+    )
+    .bind(day_key, scope_type, scope_id)
+    .first();
+
+  let guild_id = scope_type === "guild" ? scope_id : null;
+  let entries = (rows_result && rows_result.results ? rows_result.results : []).map((row, idx) => ({
+    rank: idx + 1,
+    run_id: row.run_id,
+    user_id: row.user_id,
+    display_name: row.guild_nick || row.display_name || row.username || "Player",
+    avatar: row.avatar || null,
+    guild_avatar: row.guild_avatar || null,
+    guild_id,
+    kart: row.kart,
+    kart_color: typeof row.kart_color === "number" ? row.kart_color : 0,
+    time_ms: Number(row.time_ms),
+    updated_at: Number(row.updated_at),
+  }));
+
+  return {
+    entries,
+    total_players: Number(count_row && count_row.total ? count_row.total : entries.length),
+  };
+}
+
 /**
  * Computes a short deterministic content hash for a challenge's Top-3 podium state
  * (including the empty podium when no entries exist yet).
  */
 export async function compute_podium_hash(challenge, entries) {
   let top3 = Array.isArray(entries) ? entries.slice(0, 3) : [];
+  let is_daily = is_daily_challenge(challenge);
 
-  let canonical = JSON.stringify({
-    v: 1,
+  let payload = {
+    v: is_daily ? 2 : 1,
     track: challenge.track,
     difficulty: challenge.difficulty,
     laps: challenge.laps,
@@ -203,7 +278,20 @@ export async function compute_podium_hash(challenge, entries) {
       kart: String(e.kart || ""),
       time_ms: Number(e.time_ms) || 0,
     })),
-  });
+  };
+
+  if (is_daily) {
+    payload.daily = {
+      number: get_daily_number(challenge.day_key),
+      date: challenge.day_key,
+    };
+    payload.kart_rule_label = format_kart_rule_label(
+      challenge.kart_rule_type || "any",
+      challenge.kart_rule_value || null
+    );
+  }
+
+  let canonical = JSON.stringify(payload);
 
   let digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   let bytes = new Uint8Array(digest);
@@ -243,6 +331,7 @@ export async function ensure_podium_image({env, challenge, leaderboard, public_o
   }
 
   let track_info = get_track(challenge.track);
+  let is_daily = is_daily_challenge(challenge);
   let payload = {
     track: challenge.track,
     track_name: track_info ? track_info.name : challenge.track,
@@ -260,6 +349,16 @@ export async function ensure_podium_image({env, challenge, leaderboard, public_o
       time_ms: e.time_ms,
     })),
   };
+  if (is_daily) {
+    payload.daily = {
+      number: get_daily_number(challenge.day_key),
+      date: challenge.day_key,
+    };
+    payload.kart_rule_label = format_kart_rule_label(
+      challenge.kart_rule_type || "any",
+      challenge.kart_rule_value || null
+    );
+  }
 
   let headers = {"Content-Type": "application/json"};
   if (env.PODIUM_RENDER_SECRET) {
@@ -294,18 +393,28 @@ export async function ensure_podium_image({env, challenge, leaderboard, public_o
 }
 
 /**
- * Builds the Discord embed for a Time Trial challenge message.
+ * Builds the Discord embed for a Time Trial or Daily Time Trial challenge message.
  */
 export function build_challenge_embed(challenge, {entries, total_players}, options = {}) {
   let track_info = get_track(challenge.track);
   let track_name = track_info ? track_info.name : challenge.track;
   let diff_name = get_difficulty_name(challenge.difficulty);
   let dir_label = challenge.reverse ? "Reverse" : "Normal";
+  let is_daily = is_daily_challenge(challenge);
+  let is_final = Boolean(options && options.is_final);
 
   let top = entries.slice(0, EMBED_TOP_N);
   let description;
   if (top.length === 0) {
-    description = "No times recorded yet! Click **Play Time Trial** below to set the first record.";
+    if (is_daily && is_final) {
+      description = "No times were recorded for this Daily Time Trial.";
+    }
+    else if (is_daily) {
+      description = "No times recorded yet! Click **Play Daily** below to set today's first record.";
+    }
+    else {
+      description = "No times recorded yet! Click **Play Time Trial** below to set the first record.";
+    }
   }
   else {
     let lines = top.map((e) => {
@@ -315,20 +424,52 @@ export function build_challenge_embed(challenge, {entries, total_players}, optio
     description = lines.join("\n");
   }
 
-  let embed = {
-    title: `🏁 Time Trial — ${track_name}`,
-    color: 0x3b82f6,
-    description,
-    fields: [
+  let embed;
+  if (is_daily) {
+    let daily_number = get_daily_number(challenge.day_key);
+    let kart_label = format_kart_rule_label(
+      challenge.kart_rule_type || "any",
+      challenge.kart_rule_value || null
+    );
+    let {expires_at_ms} = get_daily_window_ms(challenge.day_key);
+    let fields = [
       {name: "Laps", value: String(challenge.laps), inline: true},
       {name: "Difficulty", value: diff_name, inline: true},
       {name: "Direction", value: dir_label, inline: true},
-    ],
-    footer: {
-      text: `${total_players} ${total_players === 1 ? "racer" : "racers"} • Race against up to ${MAX_GHOSTS_RETURNED} ghosts`,
-    },
-    timestamp: new Date().toISOString(),
-  };
+      {name: "Kart", value: kart_label, inline: true},
+      is_final
+        ? {name: "Date", value: challenge.day_key, inline: true}
+        : {name: "Ends", value: `<t:${Math.floor(expires_at_ms / 1000)}:R>`, inline: true},
+    ];
+    embed = {
+      title: is_final
+        ? `🏆 Daily #${daily_number} — ${track_name} (Final Results)`
+        : `🏁 Daily #${daily_number} — ${track_name}`,
+      color: 0xf59e0b,
+      description,
+      fields,
+      footer: {
+        text: `${total_players} ${total_players === 1 ? "racer" : "racers"} • Daily #${daily_number} (${challenge.day_key})`,
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
+  else {
+    embed = {
+      title: `🏁 Time Trial — ${track_name}`,
+      color: 0x3b82f6,
+      description,
+      fields: [
+        {name: "Laps", value: String(challenge.laps), inline: true},
+        {name: "Difficulty", value: diff_name, inline: true},
+        {name: "Direction", value: dir_label, inline: true},
+      ],
+      footer: {
+        text: `${total_players} ${total_players === 1 ? "racer" : "racers"} • Race against up to ${MAX_GHOSTS_RETURNED} ghosts`,
+      },
+      timestamp: new Date().toISOString(),
+    };
+  }
 
   if (options && options.podium_image_url) {
     embed.image = {url: options.podium_image_url};
@@ -337,7 +478,37 @@ export function build_challenge_embed(challenge, {entries, total_players}, optio
   return embed;
 }
 
-export function build_challenge_components(challenge_id) {
+export function build_challenge_components(challenge_id, options = {}) {
+  if (options && options.is_daily) {
+    if (options.read_only) return [];
+    let buttons = [
+      {
+        type: 2, // Button
+        style: 1, // Primary (Blurple)
+        label: options.disabled ? "Daily Ended" : "Play Daily",
+        emoji: {name: "🏁"},
+        custom_id: `tt:play:${challenge_id}`,
+        disabled: Boolean(options.disabled),
+      },
+    ];
+    if (options.day_key) {
+      let prev_day = shift_day_key(options.day_key, -1);
+      buttons.push({
+        type: 2, // Button
+        style: 2, // Secondary (Grey)
+        label: "Yesterday's Results",
+        emoji: {name: "📊"},
+        custom_id: `tt:daily_results:${prev_day}`,
+      });
+    }
+    return [
+      {
+        type: 1, // Action Row
+        components: buttons,
+      },
+    ];
+  }
+
   return [
     {
       type: 1, // Action Row
@@ -365,7 +536,7 @@ export async function edit_message_via_webhook({app_id, interaction_token, messa
   return resp.ok;
 }
 
-async function edit_message_via_bot({bot_token, channel_id, message_id, payload, fetch_impl}) {
+export async function edit_message_via_bot({bot_token, channel_id, message_id, payload, fetch_impl = fetch}) {
   if (!bot_token || !channel_id || !message_id) return false;
   let url = `${DISCORD_API_BASE}/channels/${encodeURIComponent(channel_id)}/messages/${encodeURIComponent(message_id)}`;
   let resp = await fetch_impl(url, {
@@ -389,8 +560,8 @@ async function send_followup_via_webhook({app_id, interaction_token, payload, fe
   return resp.ok;
 }
 
-async function send_message_via_bot({bot_token, channel_id, payload, fetch_impl}) {
-  if (!bot_token || !channel_id) return false;
+export async function send_message_via_bot({bot_token, channel_id, payload, fetch_impl = fetch}) {
+  if (!bot_token || !channel_id) return null;
   let url = `${DISCORD_API_BASE}/channels/${encodeURIComponent(channel_id)}/messages`;
   let resp = await fetch_impl(url, {
     method: "POST",
@@ -400,7 +571,8 @@ async function send_message_via_bot({bot_token, channel_id, payload, fetch_impl}
     },
     body: JSON.stringify(payload),
   });
-  return resp.ok;
+  if (!resp.ok) return null;
+  return resp.json().catch(() => ({}));
 }
 
 /**
@@ -420,6 +592,8 @@ async function refresh_challenge_embeds({
 }) {
   let app_id = env.DISCORD_CLIENT_ID;
   let bot_token = env.DISCORD_BOT_TOKEN;
+  let is_daily = is_daily_challenge(challenge);
+  let component_opts = is_daily ? {is_daily: true, day_key: challenge.day_key} : undefined;
   let podium_image_url = await ensure_podium_image({
     env,
     challenge,
@@ -433,7 +607,7 @@ async function refresh_challenge_embeds({
   // 1. Refresh the clicked challenge's embed
   let clicked_payload = {
     embeds: [embed],
-    components: build_challenge_components(challenge.challenge_id),
+    components: build_challenge_components(challenge.challenge_id, component_opts),
   };
   let clicked_msg_id = (launch_row && launch_row.message_id) || challenge.message_id;
   let updated = false;
@@ -473,33 +647,50 @@ async function refresh_challenge_embeds({
   }
   if (clicked_msg_id) refreshed_message_ids.add(clicked_msg_id);
 
-  // 2. Also refresh the most recent embed for the same scope + config (if different)
+  // 2. Also refresh the most recent embed for the same scope + config/day (if different)
   try {
-    let recent = await db
-      .prepare(
-        `SELECT challenge_id, channel_id, message_id, interaction_token, token_expires_at
-         FROM challenges
-         WHERE scope_type = ? AND scope_id = ?
-           AND track = ? AND difficulty = ? AND laps = ? AND reverse = ?
-           AND challenge_id != ?
-         ORDER BY created_at DESC
-         LIMIT 1`
-      )
-      .bind(
-        challenge.scope_type,
-        challenge.scope_id,
-        challenge.track,
-        challenge.difficulty,
-        challenge.laps,
-        challenge.reverse ? 1 : 0,
-        challenge.challenge_id
-      )
-      .first();
+    let recent;
+    if (is_daily) {
+      recent = await db
+        .prepare(
+          `SELECT challenge_id, channel_id, message_id, interaction_token, token_expires_at
+           FROM challenges
+           WHERE scope_type = ? AND scope_id = ?
+             AND challenge_type = 'daily' AND day_key = ?
+             AND challenge_id != ?
+           ORDER BY created_at DESC
+           LIMIT 1`
+        )
+        .bind(challenge.scope_type, challenge.scope_id, challenge.day_key, challenge.challenge_id)
+        .first();
+    }
+    else {
+      recent = await db
+        .prepare(
+          `SELECT challenge_id, channel_id, message_id, interaction_token, token_expires_at
+           FROM challenges
+           WHERE scope_type = ? AND scope_id = ?
+             AND track = ? AND difficulty = ? AND laps = ? AND reverse = ?
+             AND challenge_id != ?
+           ORDER BY created_at DESC
+           LIMIT 1`
+        )
+        .bind(
+          challenge.scope_type,
+          challenge.scope_id,
+          challenge.track,
+          challenge.difficulty,
+          challenge.laps,
+          challenge.reverse ? 1 : 0,
+          challenge.challenge_id
+        )
+        .first();
+    }
 
     if (recent && recent.message_id && !refreshed_message_ids.has(recent.message_id)) {
       let recent_payload = {
         embeds: [embed],
-        components: build_challenge_components(recent.challenge_id),
+        components: build_challenge_components(recent.challenge_id, component_opts),
       };
       let recent_ok = false;
       if (app_id && recent.interaction_token && recent.token_expires_at > now) {
@@ -545,6 +736,24 @@ async function announce_new_first_place({
   now,
   fetch_impl,
 }) {
+  let is_daily = is_daily_challenge(challenge);
+
+  // Respect guild-level opt-out for Daily #1 announcements (configured via /daily-channel).
+  if (is_daily && challenge.scope_type === "guild") {
+    try {
+      let sub = await db
+        .prepare("SELECT announce_first FROM daily_subscriptions WHERE guild_id = ?")
+        .bind(challenge.scope_id)
+        .first();
+      if (sub && Number(sub.announce_first) === 0) {
+        return;
+      }
+    }
+    catch {
+      // Fail-open if table not present yet
+    }
+  }
+
   let track_info = get_track(challenge.track);
   let track_name = track_info ? track_info.name : challenge.track;
   let delta_text = "";
@@ -553,7 +762,9 @@ async function announce_new_first_place({
     delta_text = ` (−${diff_s}s)`;
   }
 
-  let content = `🏆 **New 1st Place on ${track_name}!** <@${user_id}> set **${format_time_ms(time_ms)}**${delta_text} with **${format_kart_name(kart)}**!`;
+  let content = is_daily
+    ? `🏆 **New 1st Place on Daily #${get_daily_number(challenge.day_key)} (${track_name})!** <@${user_id}> set **${format_time_ms(time_ms)}**${delta_text} with **${format_kart_name(kart)}**!`
+    : `🏆 **New 1st Place on ${track_name}!** <@${user_id}> set **${format_time_ms(time_ms)}**${delta_text} with **${format_kart_name(kart)}**!`;
   let payload = {
     content,
     allowed_mentions: {users: []},
@@ -634,43 +845,67 @@ async function handleGetChallenge({request, env, challenge_id}) {
     user_id: claims.sub,
   }, now);
 
-  let lb = await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-    scope_type: challenge.scope_type,
-    scope_id: challenge.scope_id,
-    track: challenge.track,
-    difficulty: challenge.difficulty,
-    laps: challenge.laps,
-    reverse: Boolean(challenge.reverse),
-    limit: MAX_GHOSTS_RETURNED,
-  });
+  let is_daily = is_daily_challenge(challenge);
+  let lb = is_daily
+    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        day_key: challenge.day_key,
+        limit: MAX_GHOSTS_RETURNED,
+      })
+    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        track: challenge.track,
+        difficulty: challenge.difficulty,
+        laps: challenge.laps,
+        reverse: Boolean(challenge.reverse),
+        limit: MAX_GHOSTS_RETURNED,
+      });
 
   // Always include the requesting player's own PB in the ghost list even if outside top 20.
   let ghosts = [...lb.entries];
   let caller_in_top = ghosts.some((e) => e.user_id === claims.sub);
   if (!caller_in_top) {
-    let my_pb = await env.TIME_TRIALS_DB
-      .prepare(
-        `SELECT u.user_id, u.display_name, u.username, u.avatar,
-                sm.guild_nick, sm.guild_avatar,
-                p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
-         FROM user_pbs p
-         INNER JOIN users u ON u.user_id = p.user_id
-         LEFT JOIN scope_members sm
-           ON sm.user_id = p.user_id
-          AND sm.scope_type = ?
-          AND sm.scope_id = ?
-         WHERE p.user_id = ? AND p.track = ? AND p.difficulty = ? AND p.laps = ? AND p.reverse = ?`
-      )
-      .bind(
-        challenge.scope_type,
-        challenge.scope_id,
-        claims.sub,
-        challenge.track,
-        challenge.difficulty,
-        challenge.laps,
-        challenge.reverse ? 1 : 0
-      )
-      .first();
+    let my_pb = is_daily
+      ? await env.TIME_TRIALS_DB
+          .prepare(
+            `SELECT u.user_id, u.display_name, u.username, u.avatar,
+                    sm.guild_nick, sm.guild_avatar,
+                    p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
+             FROM daily_runs p
+             INNER JOIN users u ON u.user_id = p.user_id
+             LEFT JOIN scope_members sm
+               ON sm.user_id = p.user_id
+              AND sm.scope_type = ?
+              AND sm.scope_id = ?
+             WHERE p.user_id = ? AND p.day_key = ?`
+          )
+          .bind(challenge.scope_type, challenge.scope_id, claims.sub, challenge.day_key)
+          .first()
+      : await env.TIME_TRIALS_DB
+          .prepare(
+            `SELECT u.user_id, u.display_name, u.username, u.avatar,
+                    sm.guild_nick, sm.guild_avatar,
+                    p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
+             FROM user_pbs p
+             INNER JOIN users u ON u.user_id = p.user_id
+             LEFT JOIN scope_members sm
+               ON sm.user_id = p.user_id
+              AND sm.scope_type = ?
+              AND sm.scope_id = ?
+             WHERE p.user_id = ? AND p.track = ? AND p.difficulty = ? AND p.laps = ? AND p.reverse = ?`
+          )
+          .bind(
+            challenge.scope_type,
+            challenge.scope_id,
+            claims.sub,
+            challenge.track,
+            challenge.difficulty,
+            challenge.laps,
+            challenge.reverse ? 1 : 0
+          )
+          .first();
 
     if (my_pb) {
       ghosts.push({
@@ -714,15 +949,36 @@ async function handleGetChallenge({request, env, challenge_id}) {
     guild_id: scope_guild_id,
   };
 
+  let challenge_payload = {
+    challenge_id: challenge.challenge_id,
+    track: challenge.track,
+    track_name: track_info ? track_info.name : challenge.track,
+    difficulty: challenge.difficulty,
+    laps: challenge.laps,
+    reverse: Boolean(challenge.reverse),
+  };
+  if (is_daily) {
+    let kart_rule_type = challenge.kart_rule_type || "any";
+    let kart_rule_value = challenge.kart_rule_value || null;
+    let kart_rule_label = format_kart_rule_label(kart_rule_type, kart_rule_value);
+    let {expires_at_ms} = get_daily_window_ms(challenge.day_key);
+    challenge_payload.is_daily = true;
+    challenge_payload.challenge_type = "daily";
+    challenge_payload.daily_number = get_daily_number(challenge.day_key);
+    challenge_payload.day_key = challenge.day_key;
+    challenge_payload.expires_at_ms = expires_at_ms;
+    challenge_payload.kart_rule_type = kart_rule_type;
+    challenge_payload.kart_rule_value = kart_rule_value;
+    challenge_payload.kart_rule_label = kart_rule_label;
+    challenge_payload.kart_rule = {
+      type: kart_rule_type,
+      value: kart_rule_value,
+      label: kart_rule_label,
+    };
+  }
+
   return json_response({
-    challenge: {
-      challenge_id: challenge.challenge_id,
-      track: challenge.track,
-      track_name: track_info ? track_info.name : challenge.track,
-      difficulty: challenge.difficulty,
-      laps: challenge.laps,
-      reverse: Boolean(challenge.reverse),
-    },
+    challenge: challenge_payload,
     me,
     total_players: lb.total_players,
     leaderboard: lb.entries,
@@ -764,6 +1020,21 @@ async function handleGetReplay({request, env, run_id}) {
     .first();
 
   if (!row) {
+    row = await env.TIME_TRIALS_DB
+      .prepare(
+        `SELECT p.r2_key, p.user_id
+         FROM daily_runs p
+         INNER JOIN scope_members sm
+           ON sm.user_id = p.user_id
+          AND sm.scope_type = ?
+          AND sm.scope_id = ?
+         WHERE p.run_id = ?`
+      )
+      .bind(claims.scope_type, claims.scope_id, run_id)
+      .first();
+  }
+
+  if (!row) {
     return json_response({error: "Replay not found."}, 404);
   }
 
@@ -784,7 +1055,7 @@ async function handleGetReplay({request, env, run_id}) {
   });
 }
 
-async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
+async function handleSubmitRun({request, env, ctx, fetch_impl = fetch, now_ms = Date.now()}) {
   if (!env.TIME_TRIALS_DB || !env.REPLAYS) {
     return json_response({error: "Time Trials storage is not configured."}, 503);
   }
@@ -842,7 +1113,24 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
     return json_response({error: "Forbidden: challenge belongs to another Discord context."}, 403);
   }
 
-  let now = Date.now();
+  let now = now_ms;
+  let is_daily = is_daily_challenge(challenge);
+
+  // Hard midnight cutoff in Europe/Vienna for Daily Time Trials.
+  if (is_daily) {
+    let {expires_at_ms} = get_daily_window_ms(challenge.day_key);
+    if (now >= expires_at_ms) {
+      return json_response(
+        {
+          error: "daily_expired",
+          message: "Today's Daily Time Trial has ended.",
+          day_key: challenge.day_key,
+        },
+        410
+      );
+    }
+  }
+
   await ensure_scope_member(env.TIME_TRIALS_DB, {
     scope_type: challenge.scope_type,
     scope_id: challenge.scope_id,
@@ -850,19 +1138,26 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
   }, now);
 
   // Check current #1 in this scope BEFORE updating so we know if #1 changed.
-  let prev_top = await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-    scope_type: challenge.scope_type,
-    scope_id: challenge.scope_id,
-    track: challenge.track,
-    difficulty: challenge.difficulty,
-    laps: challenge.laps,
-    reverse: Boolean(challenge.reverse),
-    limit: 1,
-  });
+  let prev_top = is_daily
+    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        day_key: challenge.day_key,
+        limit: 1,
+      })
+    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        track: challenge.track,
+        difficulty: challenge.difficulty,
+        laps: challenge.laps,
+        reverse: Boolean(challenge.reverse),
+        limit: 1,
+      });
   let prev_first = prev_top.entries[0] || null;
 
-  // Check user's existing canonical PB for this track configuration.
-  let existing_pb = await env.TIME_TRIALS_DB
+  // Check user's existing canonical all-time PB for this track configuration.
+  let existing_alltime_pb = await env.TIME_TRIALS_DB
     .prepare(
       `SELECT run_id, time_ms, r2_key
        FROM user_pbs
@@ -871,16 +1166,104 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
     .bind(claims.sub, challenge.track, challenge.difficulty, challenge.laps, challenge.reverse ? 1 : 0)
     .first();
 
-  let previous_pb_ms = existing_pb ? Number(existing_pb.time_ms) : null;
-  let is_new_pb = previous_pb_ms === null || time_ms < previous_pb_ms;
-  let run_id = existing_pb ? existing_pb.run_id : null;
+  let previous_alltime_ms = existing_alltime_pb ? Number(existing_alltime_pb.time_ms) : null;
+  let is_new_alltime_pb = previous_alltime_ms === null || time_ms < previous_alltime_ms;
 
-  if (is_new_pb) {
+  let existing_daily_pb = is_daily
+    ? await env.TIME_TRIALS_DB
+        .prepare(
+          `SELECT run_id, time_ms, r2_key
+           FROM daily_runs
+           WHERE day_key = ? AND user_id = ?`
+        )
+        .bind(challenge.day_key, claims.sub)
+        .first()
+    : null;
+
+  let previous_pb_ms = is_daily
+    ? (existing_daily_pb ? Number(existing_daily_pb.time_ms) : null)
+    : previous_alltime_ms;
+  let is_new_pb = is_daily
+    ? (previous_pb_ms === null || time_ms < previous_pb_ms)
+    : is_new_alltime_pb;
+  let run_id = is_daily
+    ? (existing_daily_pb ? existing_daily_pb.run_id : null)
+    : (existing_alltime_pb ? existing_alltime_pb.run_id : null);
+
+  let needs_replay_bytes = is_new_pb || (is_daily && is_new_alltime_pb);
+  let replay_bytes = needs_replay_bytes ? await replay_file.arrayBuffer() : null;
+
+  const schedule_delete = async (r2_key) => {
+    if (!r2_key) return;
+    let cleanup = env.REPLAYS.delete(r2_key).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(cleanup);
+    }
+    else {
+      await cleanup;
+    }
+  };
+
+  if (is_daily && is_new_pb) {
     run_id = crypto.randomUUID();
-    let r2_key = `replays/${challenge.track}/${run_id}.replay.gz`;
-    let replay_bytes = await replay_file.arrayBuffer();
+    let daily_r2_key = `replays/daily/${challenge.day_key}/${run_id}.replay.gz`;
 
-    await env.REPLAYS.put(r2_key, replay_bytes, {
+    await env.REPLAYS.put(daily_r2_key, replay_bytes, {
+      httpMetadata: {
+        contentType: "text/plain; charset=utf-8",
+        contentEncoding: "gzip",
+      },
+      customMetadata: {
+        user_id: claims.sub,
+        track: challenge.track,
+        day_key: challenge.day_key,
+        time_ms: String(time_ms),
+      },
+    });
+
+    await env.TIME_TRIALS_DB
+      .prepare(
+        `INSERT INTO daily_runs (
+           day_key, user_id, run_id, kart, kart_color,
+           time_ms, r2_key, replay_version, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day_key, user_id) DO UPDATE SET
+           run_id = excluded.run_id,
+           kart = excluded.kart,
+           kart_color = excluded.kart_color,
+           time_ms = excluded.time_ms,
+           r2_key = excluded.r2_key,
+           replay_version = excluded.replay_version,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        challenge.day_key,
+        claims.sub,
+        run_id,
+        kart,
+        kart_color,
+        time_ms,
+        daily_r2_key,
+        replay_version,
+        now
+      )
+      .run();
+
+    if (existing_daily_pb && existing_daily_pb.r2_key) {
+      await schedule_delete(existing_daily_pb.r2_key);
+    }
+  }
+
+  // Update canonical all-time PB for standard Time Trials AND silently propagate
+  // faster Daily runs into user_pbs (using an isolated R2 key so neither deletes the other).
+  if (is_new_alltime_pb) {
+    let pb_run_id = crypto.randomUUID();
+    if (!is_daily) {
+      run_id = pb_run_id;
+    }
+    let pb_r2_key = `replays/${challenge.track}/${pb_run_id}.replay.gz`;
+
+    await env.REPLAYS.put(pb_r2_key, replay_bytes, {
       httpMetadata: {
         contentType: "text/plain; charset=utf-8",
         contentEncoding: "gzip",
@@ -913,37 +1296,37 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
         challenge.difficulty,
         challenge.laps,
         challenge.reverse ? 1 : 0,
-        run_id,
+        pb_run_id,
         kart,
         kart_color,
         time_ms,
-        r2_key,
+        pb_r2_key,
         replay_version,
         now
       )
       .run();
 
-    // Clean up superseded R2 object in the background.
-    if (existing_pb && existing_pb.r2_key) {
-      let cleanup = env.REPLAYS.delete(existing_pb.r2_key).catch(() => {});
-      if (ctx && typeof ctx.waitUntil === "function") {
-        ctx.waitUntil(cleanup);
-      }
-      else {
-        await cleanup;
-      }
+    if (existing_alltime_pb && existing_alltime_pb.r2_key) {
+      await schedule_delete(existing_alltime_pb.r2_key);
     }
   }
 
-  let updated_lb = await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-    scope_type: challenge.scope_type,
-    scope_id: challenge.scope_id,
-    track: challenge.track,
-    difficulty: challenge.difficulty,
-    laps: challenge.laps,
-    reverse: Boolean(challenge.reverse),
-    limit: MAX_GHOSTS_RETURNED,
-  });
+  let updated_lb = is_daily
+    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        day_key: challenge.day_key,
+        limit: MAX_GHOSTS_RETURNED,
+      })
+    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
+        scope_type: challenge.scope_type,
+        scope_id: challenge.scope_id,
+        track: challenge.track,
+        difficulty: challenge.difficulty,
+        laps: challenge.laps,
+        reverse: Boolean(challenge.reverse),
+        limit: MAX_GHOSTS_RETURNED,
+      });
 
   let my_entry = updated_lb.entries.find((e) => e.user_id === claims.sub) || null;
   let new_first = updated_lb.entries[0] || null;
@@ -1005,6 +1388,7 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch}) {
   return json_response({
     run_id,
     is_new_pb,
+    is_new_alltime_pb,
     previous_pb_ms,
     is_new_first,
     rank: my_entry ? my_entry.rank : null,
@@ -1084,7 +1468,7 @@ async function handleGetPodium({env, hash}) {
   });
 }
 
-export async function handleTimeTrials({request, env, ctx, fetch_impl = fetch}) {
+export async function handleTimeTrials({request, env, ctx, fetch_impl = fetch, now_ms = Date.now()}) {
   let url = new URL(request.url);
   let path = url.pathname;
 
@@ -1123,7 +1507,7 @@ export async function handleTimeTrials({request, env, ctx, fetch_impl = fetch}) 
     if (request.method !== "POST") {
       return new Response("Method Not Allowed", {status: 405});
     }
-    return handleSubmitRun({request, env, ctx, fetch_impl});
+    return handleSubmitRun({request, env, ctx, fetch_impl, now_ms});
   }
 
   return json_response({error: "Not Found"}, 404);

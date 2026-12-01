@@ -15,6 +15,11 @@
 
 import { sign_jwt } from "./jwt.mjs";
 import { get_track } from "./tracks.mjs";
+import {
+  format_kart_rule_label,
+  get_daily_number,
+  get_daily_window_ms,
+} from "./daily.mjs";
 import { upsert_user, ensure_scope_member } from "./time-trials.mjs";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
@@ -172,13 +177,14 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch}) {
             {ttl_seconds: 3600}
           );
 
-          // Check for a pending Time Trial launch triggered by clicking "Play Time Trial".
+          // Check for a pending Time Trial launch triggered by clicking "Play Time Trial" / "Play Daily".
           if (env.TIME_TRIALS_DB) {
             let now = Date.now();
             let pending = await env.TIME_TRIALS_DB
               .prepare(
                 `SELECT p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
-                        c.scope_type, c.scope_id
+                        c.scope_type, c.scope_id,
+                        c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
                  FROM pending_launches p
                  INNER JOIN challenges c ON c.challenge_id = p.challenge_id
                  WHERE p.user_id = ? AND p.channel_id = ?
@@ -196,15 +202,41 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch}) {
                 .bind(String(user.id), channel_id)
                 .run();
 
-              let track_info = get_track(pending.track);
-              out.pending_time_trial = {
-                challenge_id: pending.challenge_id,
-                track: pending.track,
-                track_name: track_info ? track_info.name : pending.track,
-                difficulty: Number(pending.difficulty),
-                laps: Number(pending.laps),
-                reverse: Boolean(pending.reverse),
-              };
+              let is_daily = pending.challenge_type === "daily" && Boolean(pending.day_key);
+              let expired = false;
+              let daily_meta = {};
+              if (is_daily) {
+                let {expires_at_ms} = get_daily_window_ms(pending.day_key);
+                if (now >= expires_at_ms) {
+                  expired = true;
+                }
+                else {
+                  let kart_rule_type = pending.kart_rule_type || "any";
+                  let kart_rule_value = pending.kart_rule_value || null;
+                  daily_meta = {
+                    is_daily: true,
+                    daily_number: get_daily_number(pending.day_key),
+                    day_key: pending.day_key,
+                    expires_at_ms,
+                    kart_rule_type,
+                    kart_rule_value,
+                    kart_rule_label: format_kart_rule_label(kart_rule_type, kart_rule_value),
+                  };
+                }
+              }
+
+              if (!expired) {
+                let track_info = get_track(pending.track);
+                out.pending_time_trial = {
+                  challenge_id: pending.challenge_id,
+                  track: pending.track,
+                  track_name: track_info ? track_info.name : pending.track,
+                  difficulty: Number(pending.difficulty),
+                  laps: Number(pending.laps),
+                  reverse: Boolean(pending.reverse),
+                  ...daily_meta,
+                };
+              }
             }
           }
         }

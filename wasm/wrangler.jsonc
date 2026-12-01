@@ -18,6 +18,18 @@
   // now (no custom domain / route configured yet).
   "workers_dev": true,
 
+  // Public Worker origin used by scheduled Cron jobs (which have no incoming
+  // request URL) to construct immutable podium image URLs in Discord embeds.
+  "vars": {
+    "PUBLIC_ORIGIN": "https://supertuxkart-wasm.profiluefter.workers.dev"
+  },
+
+  // Hourly UTC Cron trigger for DST-safe Europe/Vienna 00:00 Daily Time Trial
+  // rollovers (covers both 22:00 UTC CEST and 23:00 UTC CET plus catch-up).
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
+
   "assets": {
     "directory": "./web",
     "binding": "ASSETS"

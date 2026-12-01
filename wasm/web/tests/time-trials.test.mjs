@@ -10,7 +10,7 @@ import {
 } from "../../worker/time-trials.mjs";
 import { sign_jwt } from "../../worker/jwt.mjs";
 import { autocomplete_tracks, DEFAULT_LAPS } from "../../worker/tracks.mjs";
-import { register_commands } from "../../scripts/register-commands.mjs";
+import { COMMANDS, register_commands } from "../../scripts/register-commands.mjs";
 
 const TEST_JWT_SECRET = "time-trials-test-jwt-secret-0123456789";
 
@@ -509,8 +509,10 @@ test("register_commands preserves Discord PRIMARY_ENTRY_POINT (type 4) command d
     fetch_impl,
   });
 
-  assert.equal(registered.length, 2);
+  assert.equal(registered.length, COMMANDS.length + 1);
   assert.ok(put_body.some((c) => c.name === "timetrial" && c.type === 1));
+  assert.ok(put_body.some((c) => c.name === "daily" && c.type === 1));
+  assert.ok(put_body.some((c) => c.name === "daily-channel" && c.type === 1));
   let entry = put_body.find((c) => c.type === 4);
   assert.ok(entry);
   assert.equal(entry.name, "launch");
