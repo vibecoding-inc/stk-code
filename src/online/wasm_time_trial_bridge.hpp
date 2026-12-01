@@ -43,6 +43,12 @@ private:
     int                      m_difficulty;
     int                      m_laps;
     bool                     m_reverse;
+    bool                     m_is_daily;
+    int                      m_daily_number;
+    std::string              m_day_key;
+    std::string              m_kart_rule_type;
+    std::string              m_kart_rule_value;
+    std::string              m_kart_rule_label;
     std::string              m_self_user_id;
     std::string              m_self_name;
     std::string              m_self_avatar;
@@ -68,6 +74,7 @@ public:
     void initFromJS();
 
     bool isChallengeMode() const { return m_challenge_mode; }
+    bool isDailyChallenge() const { return m_challenge_mode && m_is_daily; }
     bool isRefreshInFlight() const { return m_refresh_in_flight; }
 
     const std::string& getChallengeId() const { return m_challenge_id; }
@@ -77,6 +84,15 @@ public:
     int getDifficulty() const { return m_difficulty; }
     int getLaps() const { return m_laps; }
     bool getReverse() const { return m_reverse; }
+
+    int getDailyNumber() const { return m_daily_number; }
+    const std::string& getDayKey() const { return m_day_key; }
+    const std::string& getKartRuleType() const { return m_kart_rule_type; }
+    const std::string& getKartRuleValue() const { return m_kart_rule_value; }
+    const std::string& getKartRuleLabel() const { return m_kart_rule_label; }
+    bool hasKartRestriction() const;
+    bool isKartAllowed(const std::string& kart_ident,
+                       const std::string& kart_type) const;
 
     /** Loads all downloaded ghosts into ReplayPlay and starts the Time Trial. */
     void startChallengeRace();

@@ -190,12 +190,37 @@ WasmTimeTrialBridge::WasmTimeTrialBridge()
       m_difficulty(2),
       m_laps(3),
       m_reverse(false),
+      m_is_daily(false),
+      m_daily_number(0),
+      m_kart_rule_type("any"),
       m_next_req_id(1),
       m_pending_refresh_req_id(0),
       m_pending_submit_req_id(0),
       m_refresh_in_flight(false)
 {
 }   // WasmTimeTrialBridge
+
+// ----------------------------------------------------------------------------
+bool WasmTimeTrialBridge::hasKartRestriction() const
+{
+    if (!m_challenge_mode || !m_is_daily)
+        return false;
+    return (m_kart_rule_type == "class" || m_kart_rule_type == "kart") &&
+           !m_kart_rule_value.empty();
+}   // hasKartRestriction
+
+// ----------------------------------------------------------------------------
+bool WasmTimeTrialBridge::isKartAllowed(const std::string& kart_ident,
+                                        const std::string& kart_type) const
+{
+    if (!hasKartRestriction())
+        return true;
+    if (m_kart_rule_type == "class")
+        return kart_type == m_kart_rule_value;
+    if (m_kart_rule_type == "kart")
+        return kart_ident == m_kart_rule_value;
+    return true;
+}   // isKartAllowed
 
 // ----------------------------------------------------------------------------
 WasmTimeTrialBridge* WasmTimeTrialBridge::get()
@@ -218,9 +243,21 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     int diff = 2;
     int laps = 3;
     bool rev = false;
+    bool is_daily = false;
+    int daily_number = 0;
+    std::string day_key;
+    std::string kart_rule_type = "any";
+    std::string kart_rule_value;
+    std::string kart_rule_label;
     extractJsonInt(json, "difficulty", diff);
     extractJsonInt(json, "laps", laps);
     extractJsonBool(json, "reverse", rev);
+    extractJsonBool(json, "is_daily", is_daily);
+    extractJsonInt(json, "daily_number", daily_number);
+    extractJsonString(json, "day_key", day_key);
+    extractJsonString(json, "kart_rule_type", kart_rule_type);
+    extractJsonString(json, "kart_rule_value", kart_rule_value);
+    extractJsonString(json, "kart_rule_label", kart_rule_label);
 
     std::vector<std::string> ghosts;
     std::vector<std::string> ghost_user_ids;
@@ -241,6 +278,12 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     m_difficulty = std::max(0, std::min(3, diff));
     m_laps = std::max(1, std::min(20, laps));
     m_reverse = rev;
+    m_is_daily = is_daily;
+    m_daily_number = daily_number;
+    m_day_key = std::move(day_key);
+    m_kart_rule_type = kart_rule_type.empty() ? "any" : std::move(kart_rule_type);
+    m_kart_rule_value = std::move(kart_rule_value);
+    m_kart_rule_label = std::move(kart_rule_label);
     m_ghost_files = std::move(ghosts);
     m_ghost_user_ids = std::move(ghost_user_ids);
     m_ghost_names = std::move(ghost_names);
@@ -249,9 +292,11 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     m_challenge_mode = true;
 
     Log::info("WasmTimeTrialBridge",
-              "Loaded Time Trial challenge '%s' (track=%s, laps=%d, diff=%d, reverse=%d, ghosts=%u).",
+              "Loaded %s challenge '%s' (track=%s, laps=%d, diff=%d, reverse=%d, kart_rule=%s:%s, ghosts=%u).",
+              m_is_daily ? "Daily Time Trial" : "Time Trial",
               m_challenge_id.c_str(), m_track.c_str(), m_laps, m_difficulty,
-              (int)m_reverse, (unsigned)m_ghost_files.size());
+              (int)m_reverse, m_kart_rule_type.c_str(),
+              m_kart_rule_value.c_str(), (unsigned)m_ghost_files.size());
 }   // parsePreparedJson
 
 // ----------------------------------------------------------------------------
@@ -519,6 +564,14 @@ void WasmTimeTrialBridge::onSubmitResult(uint32_t req_id, int http_status,
 {
 #ifndef SERVER_ONLY
     if (req_id != m_pending_submit_req_id) return;
+
+    if (http_status == 410)
+    {
+        // I18N: Notification shown when submitting a Daily Time Trial run after midnight cutoff
+        MessageQueue::add(MessageQueue::MT_ERROR,
+                          _("Today's Daily Time Trial has ended!"));
+        return;
+    }
 
     if (http_status != 200 || json.empty())
     {

@@ -180,3 +180,63 @@ test("fetchChallengeAndGhosts decompresses gzipped replay payloads before writin
   let written = new TextDecoder().decode(fs._files.get("/tmp/tt_ghosts/r_gz.replay"));
   assert.equal(written, plain_replay);
 });
+
+test("fetchChallengeAndGhosts preserves Daily metadata and requestSubmitRun forwards 410 expiry", async () => {
+  let fs = create_mock_fs();
+  let wasm = create_mock_wasm();
+  let fetch_impl = async (url, init) => {
+    if (url.includes("/api/timetrials/challenges/d1")) {
+      return new Response(
+        JSON.stringify({
+          challenge: {
+            challenge_id: "d1",
+            track: "hacienda",
+            difficulty: 2,
+            laps: 2,
+            reverse: true,
+            is_daily: true,
+            daily_number: 42,
+            day_key: "2026-12-01",
+            kart_rule_type: "class",
+            kart_rule_value: "heavy",
+            kart_rule_label: "Heavy Class",
+          },
+          total_players: 0,
+          leaderboard: [],
+          ghosts: [],
+        }),
+        {status: 200}
+      );
+    }
+    if (url === "/api/timetrials/runs" && init && init.method === "POST") {
+      return new Response(JSON.stringify({error: "daily_expired"}), {status: 410});
+    }
+    return new Response("Not Found", {status: 404});
+  };
+
+  let bridge = create_time_trials_bridge({
+    fetch_impl,
+    get_session_token: () => "jwt-token",
+    get_fs: () => fs,
+    get_module: () => wasm.module,
+    get_heap_u8: () => wasm.heap,
+    gzip_impl: (bytes) => bytes,
+  });
+
+  await bridge.fetchChallengeAndGhosts("d1");
+  let prepared = JSON.parse(bridge.getPreparedChallengeJson());
+  assert.equal(prepared.challenge.is_daily, true);
+  assert.equal(prepared.challenge.daily_number, 42);
+  assert.equal(prepared.challenge.kart_rule_type, "class");
+  assert.equal(prepared.challenge.kart_rule_value, "heavy");
+  assert.equal(prepared.challenge.kart_rule_label, "Heavy Class");
+
+  let replay = new TextEncoder().encode("version: 4\n");
+  let ptr = wasm.module._malloc(replay.length);
+  wasm.heap.set(replay, ptr);
+  bridge.requestSubmitRun(9, JSON.stringify({challenge_id: "d1", kart: "puffy", time_ms: 60000}), ptr, replay.length);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(wasm.calls.length, 1);
+  assert.equal(wasm.calls[0].status, 410);
+  assert.equal(wasm.calls[0].payload.error, "daily_expired");
+});

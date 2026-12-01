@@ -856,15 +856,27 @@ async function main() {
 
   if (pending_tt) {
     let label = pending_tt.track_name || pending_tt.track || "Time Trial";
-    start_button.textContent = `Play Time Trial — ${label}`;
+    if (pending_tt.is_daily && pending_tt.daily_number) {
+      let kart_suffix = pending_tt.kart_rule_label ? ` • ${pending_tt.kart_rule_label}` : "";
+      start_button.textContent = `Play Daily #${pending_tt.daily_number} — ${label}`;
+      set_loading_state({
+        text: `Daily #${pending_tt.daily_number} ready: ${label} (${pending_tt.laps} ${pending_tt.laps === 1 ? "lap" : "laps"}${kart_suffix})`,
+        percent: 100,
+        indeterminate: false,
+        spinning: false,
+      });
+    }
+    else {
+      start_button.textContent = `Play Time Trial — ${label}`;
+      set_loading_state({
+        text: `Time Trial ready: ${label} (${pending_tt.laps} ${pending_tt.laps === 1 ? "lap" : "laps"})`,
+        percent: 100,
+        indeterminate: false,
+        spinning: false,
+      });
+    }
     start_button.onclick = () => start_game({connect_to_lobby: false, time_trial: pending_tt});
     start_button.disabled = false;
-    set_loading_state({
-      text: `Time Trial ready: ${pending_tt.track_name || pending_tt.track} (${pending_tt.laps} ${pending_tt.laps === 1 ? "lap" : "laps"})`,
-      percent: 100,
-      indeterminate: false,
-      spinning: false,
-    });
   }
   else if (can_auto_join_lobby) {
     start_button.textContent = "Join Activity Lobby";

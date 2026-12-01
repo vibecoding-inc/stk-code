@@ -29,6 +29,7 @@
 #include "guiengine/widgets/bubble_widget.hpp"
 #include "guiengine/widgets/check_box_widget.hpp"
 #include "guiengine/widgets/kart_stats_widget.hpp"
+#include "guiengine/widgets/label_widget.hpp"
 #include "guiengine/widgets/model_view_widget.hpp"
 #include "guiengine/widgets/player_name_spinner.hpp"
 #include "input/input_device.hpp"
@@ -386,17 +387,58 @@ void KartSelectionScreen::init()
     Screen::init();
     m_must_delete_on_back = false;
 
+    WasmTimeTrialBridge* tt_bridge = WasmTimeTrialBridge::get();
+    bool has_daily_kart_rule = tt_bridge->hasKartRestriction();
+
+    if (LabelWidget* title = getWidget<LabelWidget>("title"))
+    {
+        if (tt_bridge->isDailyChallenge())
+        {
+            if (has_daily_kart_rule && !tt_bridge->getKartRuleLabel().empty())
+            {
+                // I18N: Header on kart selection screen for a Daily Time Trial (%d is daily number, %s is kart rule)
+                title->setText(
+                    _("Daily #%d — %s",
+                      tt_bridge->getDailyNumber(),
+                      StringUtils::utf8ToWide(tt_bridge->getKartRuleLabel())),
+                    false);
+            }
+            else
+            {
+                // I18N: Header on kart selection screen for an unrestricted Daily Time Trial (%d is daily number)
+                title->setText(
+                    _("Daily #%d — Choose a Kart", tt_bridge->getDailyNumber()),
+                    false);
+            }
+        }
+        else
+        {
+            title->setText(_("Choose a Kart"), false);
+        }
+    }
+
     if (Widget* back_btn = getWidget("back"))
     {
-        bool hide_back = WasmTimeTrialBridge::get()->isChallengeMode();
+        bool hide_back = tt_bridge->isChallengeMode();
         back_btn->setVisible(!hide_back);
         back_btn->setActive(!hide_back);
     }
 
     RibbonWidget* tabs = getWidget<RibbonWidget>("kartgroups");
     assert( tabs != NULL );
-    tabs->select(UserConfigParams::m_last_used_kart_group,
-                 PLAYER_ID_GAME_MASTER);
+    if (has_daily_kart_rule)
+    {
+        const std::string group_id =
+            kart_properties_manager->getAllGroups().size() > 1
+                ? ALL_KART_GROUPS_ID
+                : "standard";
+        tabs->select(group_id, PLAYER_ID_GAME_MASTER);
+    }
+    else
+    {
+        tabs->select(UserConfigParams::m_last_used_kart_group,
+                     PLAYER_ID_GAME_MASTER);
+    }
 
     Widget* placeholder = getWidget("playerskarts");
     assert(placeholder != NULL);
@@ -416,13 +458,17 @@ void KartSelectionScreen::init()
 
     m_game_master_confirmed = false;
 
-    tabs->setActive(true);
+    tabs->setActive(!has_daily_kart_rule);
 
     m_kart_widgets.clearAndDeleteAll();
 
     m_search_box = getWidget<TextBoxWidget>("search");
     m_search_box->clearListeners();
     m_search_box->addListener(this);
+    bool is_fixed_kart = has_daily_kart_rule && tt_bridge->getKartRuleType() == "kart";
+    if (is_fixed_kart)
+        m_search_box->setText(L"");
+    m_search_box->setActive(!is_fixed_kart);
 
     DynamicRibbonWidget* w = getWidget<DynamicRibbonWidget>("karts");
     assert( w != NULL );
@@ -434,6 +480,18 @@ void KartSelectionScreen::init()
     GUIEngine::SpinnerWidget* kart_class = getWidget<GUIEngine::SpinnerWidget>("kart_class");
     assert(kart_class != NULL);
     kart_class->setValue(classes.size()); // All
+    if (has_daily_kart_rule && tt_bridge->getKartRuleType() == "class")
+    {
+        for (unsigned int i = 0; i < classes.size(); i++)
+        {
+            if (classes[i] == tt_bridge->getKartRuleValue())
+            {
+                kart_class->setValue((int)i);
+                break;
+            }
+        }
+    }
+    kart_class->setActive(!has_daily_kart_rule);
 
     // Build kart list (it is built everytime, to account for .g. locking)
     setKartsFromCurrentGroup();
@@ -1158,7 +1216,8 @@ void KartSelectionScreen::eventCallback(Widget* widget,
         const std::string &selected_kart_group =
             tabs->getSelectionIDString(PLAYER_ID_GAME_MASTER);
 
-        UserConfigParams::m_last_used_kart_group = selected_kart_group;
+        if (!WasmTimeTrialBridge::get()->hasKartRestriction())
+            UserConfigParams::m_last_used_kart_group = selected_kart_group;
 
         RandomGenerator random;
 
@@ -1241,7 +1300,8 @@ void KartSelectionScreen::eventCallback(Widget* widget,
     }
     else if (name == "kart_class")
     {
-        setKartsFromCurrentGroup();
+        if (!WasmTimeTrialBridge::get()->hasKartRestriction())
+            setKartsFromCurrentGroup();
     }
     else if (name == "continue")
     {
@@ -1316,7 +1376,8 @@ void KartSelectionScreen::allPlayersDone()
     std::string selected_kart_group =
         tabs->getSelectionIDString(PLAYER_ID_GAME_MASTER);
 
-    UserConfigParams::m_last_used_kart_group = selected_kart_group;
+    if (!WasmTimeTrialBridge::get()->hasKartRestriction())
+        UserConfigParams::m_last_used_kart_group = selected_kart_group;
 
     DynamicRibbonWidget* w = getWidget<DynamicRibbonWidget>("karts");
     assert( w != NULL );
@@ -1652,6 +1713,9 @@ PtrVector<const KartProperties, REF> KartSelectionScreen::getUsableKarts(
             classes[kart_class->getValue()] != prop->getKartType())
             continue;
 
+        if (!WasmTimeTrialBridge::get()->isKartAllowed(prop->getIdent(), prop->getKartType()))
+            continue;
+
         karts.push_back(prop);
     }
     karts.insertionSort();
@@ -1672,7 +1736,8 @@ void KartSelectionScreen::setKartsFromCurrentGroup()
     std::string selected_kart_group =
         tabs->getSelectionIDString(PLAYER_ID_GAME_MASTER);
 
-    UserConfigParams::m_last_used_kart_group = selected_kart_group;
+    if (!WasmTimeTrialBridge::get()->hasKartRestriction())
+        UserConfigParams::m_last_used_kart_group = selected_kart_group;
 
     DynamicRibbonWidget* w = getWidget<DynamicRibbonWidget>("karts");
     w->clearItems();
@@ -1706,8 +1771,12 @@ void KartSelectionScreen::setKartsFromCurrentGroup()
         }
     }
 
-    // add random
-    w->addItem(_("Random Kart"), RANDOM_KART_ID, "/gui/icons/random_kart.png");
+    // add random (omitted when a Daily Time Trial locks a single fixed kart)
+    if (!(WasmTimeTrialBridge::get()->hasKartRestriction() &&
+          WasmTimeTrialBridge::get()->getKartRuleType() == "kart"))
+    {
+        w->addItem(_("Random Kart"), RANDOM_KART_ID, "/gui/icons/random_kart.png");
+    }
 
     w->updateItemDisplay();
 }
