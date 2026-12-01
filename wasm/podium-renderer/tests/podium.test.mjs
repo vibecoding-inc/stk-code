@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDiscordAvatarUrls, makeFallbackAvatarDataUri } from "../src/avatars.mjs";
-import { formatKartLabel, formatTimeMs } from "../src/compositor.mjs";
+import { formatDailyBadgeText, formatKartLabel, formatTimeMs } from "../src/compositor.mjs";
 
 test("buildDiscordAvatarUrls prioritizes guild avatar, then global, then default embed avatar", () => {
   const urls = buildDiscordAvatarUrls({
@@ -44,4 +44,15 @@ test("formatTimeMs and formatKartLabel format cleanly", () => {
   assert.equal(formatTimeMs(82415), "1:22.415");
   assert.equal(formatTimeMs(60005), "1:00.005");
   assert.equal(formatKartLabel("sara_the_racer"), "Sara The Racer");
+});
+
+test("formatDailyBadgeText formats Daily number and date cleanly", () => {
+  assert.equal(formatDailyBadgeText(null), null);
+  assert.equal(
+    formatDailyBadgeText({ number: 42, date: "2026-12-01" }),
+    "DAILY #42  •  2026-12-01"
+  );
+  assert.equal(formatDailyBadgeText({ number: 7 }), "DAILY #7");
+  assert.equal(formatDailyBadgeText({ date: "2026-12-01" }), "DAILY  •  2026-12-01");
+  assert.equal(formatDailyBadgeText({}), "DAILY CHALLENGE");
 });

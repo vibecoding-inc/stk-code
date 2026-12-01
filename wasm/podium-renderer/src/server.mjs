@@ -176,6 +176,19 @@ export function createPodiumServer(compositor) {
       const top3 = body.entries.slice(0, 3);
       try {
         const renderStart = Date.now();
+        const daily =
+          body.daily && typeof body.daily === "object"
+            ? {
+                number: Number.isFinite(Number(body.daily.number))
+                  ? Number(body.daily.number)
+                  : null,
+                date: body.daily.date ? String(body.daily.date).slice(0, 32) : null,
+              }
+            : null;
+        const kartRuleLabel =
+          typeof body.kart_rule_label === "string" && body.kart_rule_label.trim()
+            ? body.kart_rule_label.trim().slice(0, 48)
+            : null;
         const { result: png, queueMs } = await sem.run(() =>
           compositor.render({
             track: body.track,
@@ -183,6 +196,8 @@ export function createPodiumServer(compositor) {
             difficulty: body.difficulty,
             laps: body.laps,
             reverse: Boolean(body.reverse),
+            daily,
+            kart_rule_label: kartRuleLabel,
             entries: top3,
           })
         );

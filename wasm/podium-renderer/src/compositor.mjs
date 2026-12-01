@@ -491,7 +491,102 @@ function buildPlaqueElement(rank, slot, entry) {
   );
 }
 
-function buildOverlayTree({ width, height, trackName, subtitle, layout, entriesByRank }) {
+export function formatDailyBadgeText(daily) {
+  if (!daily || typeof daily !== "object") return null;
+  const num = Number(daily.number);
+  const hasNum = Number.isFinite(num) && num > 0;
+  const date = typeof daily.date === "string" ? daily.date.trim() : "";
+  if (hasNum && date) return `DAILY #${Math.round(num)}  •  ${date}`;
+  if (hasNum) return `DAILY #${Math.round(num)}`;
+  if (date) return `DAILY  •  ${date}`;
+  return "DAILY CHALLENGE";
+}
+
+function buildDailyBadgeStack({ daily, kartRuleLabel }) {
+  const dailyText = formatDailyBadgeText(daily);
+  const kartText =
+    typeof kartRuleLabel === "string" && kartRuleLabel.trim()
+      ? truncateText(kartRuleLabel.trim(), 28)
+      : null;
+
+  if (!dailyText && !kartText) return null;
+
+  const isRestricted =
+    Boolean(kartText) && kartText.toLowerCase() !== "any kart";
+
+  return h(
+    "div",
+    {
+      style: {
+        position: "absolute",
+        top: "20px",
+        right: "28px",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-end",
+        gap: "8px",
+      },
+    },
+    dailyText
+      ? h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              alignItems: "center",
+              background: "linear-gradient(135deg, #F5B800 0%, #F59E0B 100%)",
+              color: "#111827",
+              border: "1px solid rgba(255, 241, 184, 0.75)",
+              borderRadius: "9999px",
+              padding: "7px 16px",
+              fontFamily: "STKSans",
+              fontWeight: 700,
+              fontSize: "15px",
+              letterSpacing: "0.7px",
+            },
+          },
+          dailyText
+        )
+      : null,
+    kartText
+      ? h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              alignItems: "center",
+              background: isRestricted
+                ? "rgba(88, 28, 135, 0.82)"
+                : "rgba(15, 23, 42, 0.76)",
+              color: isRestricted ? "#F3E8FF" : "#E2E8F0",
+              border: isRestricted
+                ? "1px solid rgba(192, 132, 252, 0.55)"
+                : "1px solid rgba(255, 255, 255, 0.18)",
+              borderRadius: "9999px",
+              padding: "6px 14px",
+              fontFamily: "STKSans",
+              fontWeight: 700,
+              fontSize: "13px",
+              letterSpacing: "0.5px",
+            },
+          },
+          `KART: ${kartText.toUpperCase()}`
+        )
+      : null
+  );
+}
+
+function buildOverlayTree({
+  width,
+  height,
+  trackName,
+  subtitle,
+  daily,
+  kartRuleLabel,
+  layout,
+  entriesByRank,
+}) {
+  const isDaily = Boolean(daily);
   return h(
     "div",
     {
@@ -513,7 +608,9 @@ function buildOverlayTree({ width, height, trackName, subtitle, layout, entriesB
           display: "flex",
           flexDirection: "column",
           background: "rgba(10, 15, 30, 0.68)",
-          border: "1px solid rgba(255, 255, 255, 0.14)",
+          border: isDaily
+            ? "1px solid rgba(245, 184, 0, 0.45)"
+            : "1px solid rgba(255, 255, 255, 0.14)",
           borderRadius: "14px",
           padding: "10px 18px",
           gap: "2px",
@@ -547,6 +644,8 @@ function buildOverlayTree({ width, height, trackName, subtitle, layout, entriesB
           )
         : null
     ),
+    // Optional Daily + Kart Restriction badges (top-right)
+    buildDailyBadgeStack({ daily, kartRuleLabel }),
     // 1st, 2nd, 3rd plaques
     ...[1, 2, 3].map((rank) => {
       const slot = layout.slots[String(rank)];
@@ -634,7 +733,16 @@ export class PodiumCompositor {
     return { input, left: destLeft, top: destTop };
   }
 
-  async render({ track, track_name, difficulty, laps, reverse, entries = [] }) {
+  async render({
+    track,
+    track_name,
+    difficulty,
+    laps,
+    reverse,
+    daily = null,
+    kart_rule_label = null,
+    entries = [],
+  }) {
     const { width, height } = this.layout.canvas;
 
     // Normalize entries by rank 1..3
@@ -686,6 +794,8 @@ export class PodiumCompositor {
       height,
       trackName: track_name || formatKartLabel(track) || "Time Trial",
       subtitle,
+      daily,
+      kartRuleLabel: kart_rule_label,
       layout: this.layout,
       entriesByRank,
     });
