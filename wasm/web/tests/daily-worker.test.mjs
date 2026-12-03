@@ -498,7 +498,7 @@ test("Daily end-to-end: /daily -> Play -> submit -> silent all-time PB propagati
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({code: "c1", instance_id: "inst_1"}),
   });
-  let tok_resp = await handleTokenExchange({request: tok_req, env, fetch_impl: token_fetch});
+  let tok_resp = await handleTokenExchange({request: tok_req, env, fetch_impl: token_fetch, now_ms});
   let tok_body = await tok_resp.json();
   assert.ok(tok_body.pending_time_trial);
   assert.equal(tok_body.pending_time_trial.is_daily, true);

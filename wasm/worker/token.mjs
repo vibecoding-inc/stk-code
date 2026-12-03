@@ -40,7 +40,7 @@ function is_valid_instance_id(instance_id) {
   );
 }
 
-export async function handleTokenExchange({request, env, fetch_impl = fetch}) {
+export async function handleTokenExchange({request, env, fetch_impl = fetch, now_ms = Date.now()}) {
   let payload;
   try {
     payload = await request.json();
@@ -141,7 +141,7 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch}) {
           }
 
           if (env.TIME_TRIALS_DB) {
-            let now = Date.now();
+            let now = now_ms;
             await upsert_user(env.TIME_TRIALS_DB, {
               user_id: String(user.id),
               username: String(user.username || "Player"),
@@ -179,7 +179,7 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch}) {
 
           // Check for a pending Time Trial launch triggered by clicking "Play Time Trial" / "Play Daily".
           if (env.TIME_TRIALS_DB) {
-            let now = Date.now();
+            let now = now_ms;
             let pending = await env.TIME_TRIALS_DB
               .prepare(
                 `SELECT p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
