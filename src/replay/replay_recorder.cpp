@@ -585,10 +585,6 @@ void ReplayRecorder::save()
     if (!writeReplayFile(/*full_path*/false, &min_time))
         return;
 
-    core::stringw msg = _("Replay saved in \"%s\".",
-        StringUtils::utf8ToWide(file_manager->getReplayDir() + getReplayFilename()));
-    MessageQueue::add(MessageQueue::MT_GENERIC, msg);
-
     if (WasmTimeTrialBridge::get()->isChallengeMode())
     {
         std::string player_kart;
@@ -616,6 +612,12 @@ void ReplayRecorder::save()
                 min_time,
                 (int)getCurrentReplayVersion());
         }
+    }
+    else
+    {
+        core::stringw msg = _("Replay saved in \"%s\".",
+            StringUtils::utf8ToWide(file_manager->getReplayDir() + getReplayFilename()));
+        MessageQueue::add(MessageQueue::MT_GENERIC, msg);
     }
 }   // save
 
