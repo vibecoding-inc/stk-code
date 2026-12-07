@@ -335,6 +335,7 @@ export function create_participant_avatar_sync({
   get_heap_u8 = () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (typeof Module !== "undefined" ? Module.HEAPU8 : null)),
   logger = console,
   on_lifecycle = () => {},
+  on_participants = null,
 } = {}) {
   let entries_by_id = new Map();
   let subscribed = false;
@@ -407,9 +408,18 @@ export function create_participant_avatar_sync({
           : (prev ? prev.username : "Player");
         let display_name = guild_nick || global_name || username;
 
+        let avatar_hash = (u.avatar ? String(u.avatar) : null) || (sp && sp.avatar) || null;
+        let avatar_url = build_discord_avatar_url({
+          user_id,
+          avatar: avatar_hash,
+          guild_id,
+          guild_avatar,
+          cdn_base: avatar_cache.cdn_base || "/.proxy/discord-cdn",
+          size: 64,
+        });
         let avatar_path = (await avatar_cache.ensureAvatar({
           user_id,
-          avatar: (u.avatar ? String(u.avatar) : null) || (sp && sp.avatar) || null,
+          avatar: avatar_hash,
           guild_id,
           guild_avatar,
         })) || (prev ? prev.avatar_path : "");
@@ -424,6 +434,7 @@ export function create_participant_avatar_sync({
           guild_avatar,
           display_name,
           avatar_path,
+          avatar_url,
         };
         entries_by_id.set(user_id, entry);
         if (wasm_ready) {
@@ -431,6 +442,12 @@ export function create_participant_avatar_sync({
         }
       })
     );
+    if (typeof on_participants === "function") {
+      try {
+        on_participants(Array.from(entries_by_id.values()));
+      }
+      catch {}
+    }
     on_lifecycle("discord_participants_synced", {
       source,
       count: users.length,

@@ -31,8 +31,34 @@ import {
 } from "/telemetry.js";
 import { create_perf_monitor } from "/perf-telemetry.js";
 import { create_motion_sensor_bridge } from "/motion-sensors.js";
-import { create_keyboard_layout_store } from "/keyboard-layout.js";
+import {
+  create_keyboard_layout_store,
+  KEYBOARD_LAYOUT_DEFAULT,
+  KEYBOARD_LAYOUT_WASD,
+} from "/keyboard-layout.js";
 import { create_viewport_tracker } from "/viewport.js";
+import {
+  create_translator,
+  resolve_launcher_locale,
+} from "/launcher-i18n.js";
+import {
+  DEFAULT_BACKDROP_URL,
+  VALID_QUALITIES,
+  describe_launch_mode,
+  get_saved_quality,
+  has_seen_tutorial,
+  mark_tutorial_seen,
+  needs_ios_motion_permission,
+  resolve_initial_quality,
+  resolve_track_backdrop_url,
+  set_saved_quality,
+} from "/launcher-state.js";
+
+const QUALITY_SIZES_MB = {
+  low: 120,
+  mid: 171,
+  high: 249,
+};
 
 let db = null;
 let db_name = "stk_db";
@@ -41,95 +67,688 @@ let idbfs_mount = null;
 // Fallback asset-cache version, only used if /game/data_version.txt is missing
 // (e.g. an old deploy). Normally the version is fetched at runtime from that
 // file, which the asset packer regenerates whenever the bundles change, so the
-// browser's IndexedDB cache is invalidated automatically and never needs a
-// manual bump here. See get_data_version() and wasm/pack_assets.sh.
+// browser's IndexedDB cache is invalidated automatically.
 let data_version = 1;
 
-let start_button = document.getElementById("start_button");
-let discord_unavailable_warning = document.getElementById("discord_unavailable_warning");
-let player_badge = document.getElementById("player_badge");
-let player_badge_text = document.getElementById("player_badge_text");
-let status_text = document.getElementById("status_text");
+// DOM references
 let info_container = document.getElementById("info_container");
-let loading_spinner = document.getElementById("loading_spinner");
-let progress_fill = document.getElementById("progress_fill");
+let stk_backdrop = document.getElementById("stk_backdrop");
+let context_tag = document.getElementById("context_tag");
+let context_avatars = document.getElementById("context_avatars");
+let context_title = document.getElementById("context_title");
+let context_sub = document.getElementById("context_sub");
+let quality_chip = document.getElementById("quality_chip");
+let quality_chip_label = document.getElementById("quality_chip_label");
+let quality_chip_value = document.getElementById("quality_chip_value");
+let quality_chip_action = document.getElementById("quality_chip_action");
+let help_btn = document.getElementById("help_btn");
+let controls_heading = document.getElementById("controls_heading");
+let saved_toast = document.getElementById("saved_toast");
+let control_switcher_mount = document.getElementById("control_switcher_mount");
+let controls_body = document.getElementById("controls_body");
+let tip_strip = document.getElementById("tip_strip");
+let tip_badge = document.getElementById("tip_badge");
+let tip_text = document.getElementById("tip_text");
+let tip_next_cue = document.getElementById("tip_next_cue");
+let progress_block = document.getElementById("progress_block");
+let status_text = document.getElementById("status_text");
 let progress_percent = document.getElementById("progress_percent");
-let quality_buttons = Array.from(document.querySelectorAll(".quality-btn"));
-let selected_quality = "low";
-let user_selected_quality = false;
-let game_started = false;
+let progress_fill = document.getElementById("progress_fill");
+let launch_block = document.getElementById("launch_block");
+let start_button = document.getElementById("start_button");
+let start_button_text = document.getElementById("start_button_text");
+let error_block = document.getElementById("error_block");
+let error_text = document.getElementById("error_text");
+let retry_button = document.getElementById("retry_button");
+let retry_button_text = document.getElementById("retry_button_text");
+let credit_stk = document.getElementById("credit_stk");
+let credit_wasm = document.getElementById("credit_wasm");
+let credit_activity = document.getElementById("credit_activity");
+
+// Quality picker modal elements
+let quality_modal = document.getElementById("quality_modal");
+let quality_modal_title = document.getElementById("quality_modal_title");
+let quality_modal_badge = document.getElementById("quality_modal_badge");
+let quality_modal_hint = document.getElementById("quality_modal_hint");
+let quality_option_list = document.getElementById("quality_option_list");
+let quality_resume_btn = document.getElementById("quality_resume_btn");
+let quality_resume_text = document.getElementById("quality_resume_text");
+let quality_apply_btn = document.getElementById("quality_apply_btn");
+let quality_apply_text = document.getElementById("quality_apply_text");
+
+// Tutorial modal elements
+let tutorial_modal = document.getElementById("tutorial_modal");
+let tutorial_modal_title = document.getElementById("tutorial_modal_title");
+let tutorial_dots = document.getElementById("tutorial_dots");
+let tutorial_body = document.getElementById("tutorial_body");
+let tutorial_progress_label = document.getElementById("tutorial_progress_label");
+let tutorial_progress_fill = document.getElementById("tutorial_progress_fill");
+let tutorial_progress_pct = document.getElementById("tutorial_progress_pct");
+let tutorial_skip_btn = document.getElementById("tutorial_skip_btn");
+let tutorial_skip_text = document.getElementById("tutorial_skip_text");
+let tutorial_back_btn = document.getElementById("tutorial_back_btn");
+let tutorial_back_text = document.getElementById("tutorial_back_text");
+let tutorial_next_btn = document.getElementById("tutorial_next_btn");
+let tutorial_next_text = document.getElementById("tutorial_next_text");
+
+// Runtime & UI state
+let saved_initial_quality = get_saved_quality();
+let recommended_quality = "low";
+let selected_quality = resolve_initial_quality({saved_quality: saved_initial_quality});
+let draft_quality = selected_quality;
+let cached_qualities = {low: false, mid: false, high: false};
+let loaded_data_quality = null;
+
+let i18n = create_translator(resolve_launcher_locale());
+let tip_index = Math.floor(Math.random() * i18n.getTips().length);
+let saved_toast_timer = null;
+
+let active_desktop_layout = "arrows"; // "wasd" | "arrows"
+let active_mobile_steer = "wheel";    // "wheel" | "gyro"
+let lobby_participants = [];
+let launch_context = null; // {connect_to_lobby, time_trial}
+let preconnect_promise = null;
+let load_abort_controller = null;
+let load_generation = 0;
+
+let is_preparing = false;
+let is_paused_for_quality = false;
+let is_ready_to_launch = false;
+let game_launched = false;
+let discord_unavailable = false;
+
+let tutorial_open = false;
+let tutorial_step = 0;
+
+let last_progress = {
+  text: i18n.t("statusEngine"),
+  percent: null,
+  indeterminate: true,
+  paused: false,
+};
 
 let syncing_fs = false;
 let config = {};
 let create_discord_sdk = (client_id) => new DiscordSDK(client_id);
 
-function set_loading_state({text, percent = null, indeterminate = false, spinning = true}) {
-  if (typeof text === "string" && status_text) {
-    status_text.textContent = text;
-  }
-  if (loading_spinner) {
-    loading_spinner.classList.toggle("is-hidden", !spinning);
-  }
-  if (progress_fill) {
-    progress_fill.classList.toggle("is-indeterminate", Boolean(indeterminate));
-    if (!indeterminate) {
-      let clamped = typeof percent === "number" ? Math.max(0, Math.min(100, percent)) : 0;
-      progress_fill.style.width = `${clamped}%`;
-    }
-    else {
-      progress_fill.style.width = "";
-    }
-  }
-  if (progress_percent) {
-    progress_percent.textContent =
-      !indeterminate && typeof percent === "number" ? `${Math.round(percent)}%` : "";
-  }
-}
-
-function select_quality(value) {
-  selected_quality = value;
-  for (let btn of quality_buttons) {
-    let active = btn.dataset.quality === value;
-    btn.classList.toggle("is-selected", active);
-    btn.setAttribute("aria-pressed", active ? "true" : "false");
-  }
-  if (telemetry) {
-    telemetry.enrich({quality: selected_quality});
-  }
-}
-
-for (let btn of quality_buttons) {
-  btn.addEventListener("click", () => {
-    if (!btn.disabled && btn.dataset.quality) {
-      user_selected_quality = true;
-      select_quality(btn.dataset.quality);
-    }
-  });
-}
-
-// Route credit links through Discord's openExternalLink when inside an Activity.
-for (let link of document.querySelectorAll(".credits a[href]")) {
-  link.addEventListener("click", (event) => {
-    let sdk = globalThis.discordSdk;
-    let in_discord = new URLSearchParams(window.location.search).has("frame_id");
-    if (sdk && sdk.commands && typeof sdk.commands.openExternalLink === "function") {
-      event.preventDefault();
-      sdk.commands.openExternalLink({url: link.href}).catch((err) => {
-        console.warn("Discord openExternalLink failed:", err);
-      });
-    }
-    else if (in_discord) {
-      event.preventDefault();
-      console.warn("Discord SDK not ready yet; cannot open external link:", link.href);
-    }
-  });
-}
-
-// Telemetry collector handle. Initialized at module load (before waiting for
-// Emscripten's runtime to become ready) so engine stdout/stderr, console output
-// and uncaught errors are captured from the earliest point script.js controls.
+// Telemetry collector handle. Initialized early so engine output, console logs,
+// and uncaught errors are captured from the start.
 let telemetry = null;
 
+function is_mobile_ui() {
+  return typeof globalThis.stkIsMobileTouch === "function"
+    ? Boolean(globalThis.stkIsMobileTouch())
+    : false;
+}
+
+function escape_html(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function get_quality_display_name(q) {
+  if (q === "high") return i18n.t("qualityHigh");
+  if (q === "mid") return i18n.t("qualityMid");
+  return i18n.t("qualityLow");
+}
+
+function get_desktop_keys() {
+  if (active_desktop_layout === "wasd") {
+    return {
+      move: ["W", "A", "S", "D"],
+      item: i18n.t("keySpace"),
+      drift: i18n.t("keyShift"),
+      nitro: "Q",
+      look: "E",
+      rescue: i18n.t("keyBksp"),
+      pause: i18n.t("keyEsc"),
+    };
+  }
+  return {
+    move: ["↑", "←", "↓", "→"],
+    item: i18n.t("keySpace"),
+    drift: "V",
+    nitro: "N",
+    look: "B",
+    rescue: i18n.t("keyBksp"),
+    pause: i18n.t("keyEsc"),
+  };
+}
+
+function sync_saved_control_prefs() {
+  try {
+    if (globalThis.stkKeyboardLayout && typeof globalThis.stkKeyboardLayout.getSavedLayout === "function") {
+      let saved_kbd = globalThis.stkKeyboardLayout.getSavedLayout();
+      if (saved_kbd === KEYBOARD_LAYOUT_WASD) {
+        active_desktop_layout = "wasd";
+      }
+      else if (saved_kbd === KEYBOARD_LAYOUT_DEFAULT) {
+        active_desktop_layout = "arrows";
+      }
+    }
+  }
+  catch {}
+
+  try {
+    if (globalThis.stkMotionSensors && typeof globalThis.stkMotionSensors.getSavedControlMode === "function") {
+      let saved_mode = globalThis.stkMotionSensors.getSavedControlMode();
+      active_mobile_steer = saved_mode === 3 ? "gyro" : "wheel";
+    }
+  }
+  catch {}
+}
+
+function flash_saved_toast() {
+  if (!saved_toast) return;
+  saved_toast.textContent = i18n.t("saved");
+  saved_toast.classList.add("is-shown");
+  if (saved_toast_timer) clearTimeout(saved_toast_timer);
+  saved_toast_timer = setTimeout(() => {
+    saved_toast.classList.remove("is-shown");
+  }, 1400);
+}
+
+function render_control_switcher_html() {
+  if (is_mobile_ui()) {
+    let wheel_active = active_mobile_steer !== "gyro";
+    return `
+      <span class="switch-prompt">${escape_html(i18n.t("steeringMode"))}</span>
+      <div class="stk-mode-switch" role="radiogroup" aria-label="${escape_html(i18n.t("steeringMode"))}">
+        <button type="button" class="stk-mode-opt ${wheel_active ? "is-active" : ""}" data-set-steer="wheel" aria-pressed="${wheel_active}">
+          <img src="/ui/steering_wheel.png" alt="">
+          <span>${escape_html(i18n.t("wheel"))}</span>
+        </button>
+        <button type="button" class="stk-mode-opt ${!wheel_active ? "is-active" : ""}" data-set-steer="gyro" aria-pressed="${!wheel_active}">
+          <img src="/ui/gyroscope_icon.png" alt="">
+          <span>${escape_html(i18n.t("gyro"))}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  let wasd_active = active_desktop_layout === "wasd";
+  return `
+    <span class="switch-prompt">${escape_html(i18n.t("chooseLayout"))}</span>
+    <div class="stk-mode-switch" role="radiogroup" aria-label="${escape_html(i18n.t("chooseLayout"))}">
+      <button type="button" class="stk-mode-opt ${wasd_active ? "is-active" : ""}" data-set-kbd="wasd" aria-pressed="${wasd_active}">
+        <span>${escape_html(i18n.t("wasd"))}</span>
+      </button>
+      <button type="button" class="stk-mode-opt ${!wasd_active ? "is-active" : ""}" data-set-kbd="arrows" aria-pressed="${!wasd_active}">
+        <span>${escape_html(i18n.t("arrows"))}</span>
+      </button>
+    </div>
+  `;
+}
+
+function render_controls_stage() {
+  let mobile = is_mobile_ui();
+  if (controls_heading) {
+    controls_heading.textContent = mobile ? i18n.t("touchControlsTitle") : i18n.t("controlsTitle");
+  }
+  if (control_switcher_mount) {
+    control_switcher_mount.innerHTML = render_control_switcher_html();
+  }
+  if (!controls_body) return;
+
+  if (mobile) {
+    let is_gyro = active_mobile_steer === "gyro";
+    controls_body.innerHTML = `
+      <div class="mobile-controls-layout">
+        <div class="mobile-steer-card">
+          <img src="${is_gyro ? "/ui/gyroscope_icon.png" : "/ui/steering_wheel.png"}" alt="">
+          <div>
+            <div class="mobile-steer-title">${escape_html(is_gyro ? i18n.t("gyroTitle") : i18n.t("wheelTitle"))}</div>
+            <div class="mobile-steer-desc">${escape_html(is_gyro ? i18n.t("gyroDesc") : i18n.t("wheelDesc"))}</div>
+          </div>
+        </div>
+
+        <div class="mobile-right-col">
+          <div class="mobile-section-caption">
+            <span>${escape_html(i18n.t("brTitle"))}</span>
+            <span class="mobile-top-mini">
+              <span><img src="/ui/pause.png" alt="">${escape_html(i18n.t("topBarPause"))}</span>
+              <span><img src="/ui/thunderbird_reset.png" alt="">${escape_html(i18n.t("topBarRescue"))}</span>
+            </span>
+          </div>
+          <div class="mobile-br-grid">
+            <div class="mobile-br-cell">
+              <span class="touch-icon-circle"><img src="/ui/gift.png" alt=""></span>
+              <span class="br-cell-text">
+                <span class="br-cell-title">${escape_html(i18n.t("itemTitle"))}</span>
+                <span class="br-cell-sub">${escape_html(i18n.t("itemSub"))}</span>
+              </span>
+            </div>
+            <div class="mobile-br-cell">
+              <span class="touch-icon-circle"><img src="/ui/nitro.png" alt=""></span>
+              <span class="br-cell-text">
+                <span class="br-cell-title">${escape_html(i18n.t("nitroTitle"))}</span>
+                <span class="br-cell-sub">${escape_html(i18n.t("nitroSub"))}</span>
+              </span>
+            </div>
+            <div class="mobile-br-cell">
+              <span class="touch-icon-circle"><img src="/ui/wing_mirror.png" alt=""></span>
+              <span class="br-cell-text">
+                <span class="br-cell-title">${escape_html(i18n.t("mirrorTitle"))}</span>
+                <span class="br-cell-sub">${escape_html(i18n.t("mirrorSub"))}</span>
+              </span>
+            </div>
+            <div class="mobile-br-cell">
+              <span class="touch-icon-circle"><img src="/ui/drift.png" alt=""></span>
+              <span class="br-cell-text">
+                <span class="br-cell-title">${escape_html(i18n.t("driftTitle"))}</span>
+                <span class="br-cell-sub">${escape_html(i18n.t("driftSub"))}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  let k = get_desktop_keys();
+  controls_body.innerHTML = `
+    <div class="desktop-kbd-grid">
+      <div class="kbd-cluster-box">
+        <div class="wasd-cluster">
+          <span></span><span class="keycap is-accent">${escape_html(k.move[0])}</span><span></span>
+          <span class="keycap is-accent">${escape_html(k.move[1])}</span>
+          <span class="keycap is-accent">${escape_html(k.move[2])}</span>
+          <span class="keycap is-accent">${escape_html(k.move[3])}</span>
+        </div>
+        <span class="kbd-cluster-caption">${escape_html(i18n.t("driveSteer"))}</span>
+      </div>
+
+      <div class="kbd-actions-grid">
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.item)}</span><span>${escape_html(i18n.t("firePowerup"))}</span></div>
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.drift)}</span><span>${escape_html(i18n.t("driftSkid"))}</span></div>
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.nitro)}</span><span>${escape_html(i18n.t("nitroBoost"))}</span></div>
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.look)}</span><span>${escape_html(i18n.t("lookBack"))}</span></div>
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.rescue)}</span><span>${escape_html(i18n.t("rescueKart"))}</span></div>
+        <div class="kbd-action-row"><span class="keycap">${escape_html(k.pause)}</span><span>${escape_html(i18n.t("pauseMenu"))}</span></div>
+      </div>
+    </div>
+  `;
+}
+
+function render_tip() {
+  let tips = i18n.getTips();
+  if (!tips || tips.length === 0) return;
+  if (tip_badge) tip_badge.textContent = i18n.t("tipBadge");
+  if (tip_text) tip_text.textContent = tips[tip_index % tips.length];
+  if (tip_next_cue) tip_next_cue.textContent = `${i18n.t("nextTip")} ▸`;
+}
+
+function render_quality_chip() {
+  if (quality_chip_label) quality_chip_label.textContent = i18n.t("qualityLabel");
+  if (quality_chip_value) quality_chip_value.textContent = get_quality_display_name(selected_quality);
+  if (quality_chip_action) {
+    quality_chip_action.textContent = is_paused_for_quality ? i18n.t("paused") : i18n.t("change");
+  }
+  if (quality_chip) {
+    quality_chip.disabled = game_launched || discord_unavailable;
+  }
+}
+
+function render_context_pill() {
+  let pending_tt = launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null);
+  let desc = describe_launch_mode(pending_tt);
+
+  if (context_tag) {
+    context_tag.classList.remove("is-daily", "is-tt");
+    if (desc.kind === "daily") {
+      context_tag.classList.add("is-daily");
+      context_tag.textContent = i18n.t("dailyTag", {num: desc.daily_number});
+    }
+    else if (desc.kind === "timetrial") {
+      context_tag.classList.add("is-tt");
+      context_tag.textContent = i18n.t("ttTag");
+    }
+    else {
+      context_tag.textContent = i18n.t("lobbyTag");
+    }
+  }
+
+  if (desc.kind === "daily" || desc.kind === "timetrial") {
+    if (context_avatars) context_avatars.hidden = true;
+    if (context_title) context_title.textContent = desc.track_name || i18n.t("ttTag");
+    if (context_sub) {
+      let sub_parts = [];
+      if (desc.laps) {
+        sub_parts.push(desc.laps === 1 ? i18n.t("lapSingular") : i18n.t("lapPlural", {laps: desc.laps}));
+      }
+      if (desc.kart_rule_label) {
+        sub_parts.push(desc.kart_rule_label);
+      }
+      if (sub_parts.length > 0) {
+        context_sub.textContent = sub_parts.join(" / ");
+        context_sub.hidden = false;
+      }
+      else {
+        context_sub.hidden = true;
+      }
+    }
+    return;
+  }
+
+  // Activity Lobby mode: render live Discord participant avatars when available
+  if (context_sub) context_sub.hidden = true;
+  if (lobby_participants.length > 0) {
+    if (context_avatars) {
+      context_avatars.innerHTML = "";
+      let visible = lobby_participants.slice(0, 4);
+      for (let p of visible) {
+        let initial = (p.display_name || p.username || "?").trim().charAt(0).toUpperCase() || "?";
+        if (p.avatar_url) {
+          let img = document.createElement("img");
+          img.className = "avatar-img";
+          img.src = p.avatar_url;
+          img.alt = p.display_name || "";
+          img.onerror = () => {
+            let span = document.createElement("span");
+            span.className = "avatar-fallback";
+            span.textContent = initial;
+            img.replaceWith(span);
+          };
+          context_avatars.appendChild(img);
+        }
+        else {
+          let span = document.createElement("span");
+          span.className = "avatar-fallback";
+          span.textContent = initial;
+          context_avatars.appendChild(span);
+        }
+      }
+      context_avatars.hidden = false;
+    }
+    if (context_title) {
+      context_title.textContent = i18n.t("lobbyCount", {count: lobby_participants.length});
+    }
+  }
+  else {
+    if (context_avatars) context_avatars.hidden = true;
+    if (context_title) context_title.textContent = i18n.t("lobbyWaiting");
+  }
+}
+
+function render_credits() {
+  if (credit_stk) credit_stk.innerHTML = i18n.t("creditsStk");
+  if (credit_wasm) credit_wasm.innerHTML = i18n.t("creditsWasm");
+  if (credit_activity) credit_activity.innerHTML = i18n.t("creditsActivity");
+}
+
+function get_launch_button_label() {
+  let pending_tt = launch_context ? launch_context.time_trial : null;
+  let desc = describe_launch_mode(pending_tt);
+  if (desc.kind === "daily") return i18n.t("launchDaily");
+  if (desc.kind === "timetrial") return i18n.t("launchTT");
+  return i18n.t("launchLobby");
+}
+
+function update_progress_ui() {
+  if (status_text) status_text.textContent = last_progress.text;
+  let clamped = typeof last_progress.percent === "number"
+    ? Math.max(0, Math.min(100, last_progress.percent))
+    : 0;
+  let pct_str = !last_progress.indeterminate && typeof last_progress.percent === "number"
+    ? `${Math.round(clamped)}%`
+    : "";
+
+  if (progress_percent) progress_percent.textContent = pct_str;
+  if (progress_fill) {
+    progress_fill.classList.toggle("is-indeterminate", Boolean(last_progress.indeterminate) && !last_progress.paused);
+    progress_fill.classList.toggle("is-paused", Boolean(last_progress.paused));
+    progress_fill.style.width = last_progress.indeterminate && !last_progress.paused ? "" : `${clamped}%`;
+  }
+
+  // Mirror progress into the Tutorial modal's background bar
+  if (tutorial_progress_label) {
+    tutorial_progress_label.textContent = is_ready_to_launch
+      ? i18n.t("tutReadyBanner")
+      : i18n.t("tutBgLoading");
+  }
+  if (tutorial_progress_pct) {
+    tutorial_progress_pct.textContent = is_ready_to_launch ? "100%" : pct_str;
+  }
+  if (tutorial_progress_fill) {
+    let indet = !is_ready_to_launch && Boolean(last_progress.indeterminate) && !last_progress.paused;
+    tutorial_progress_fill.classList.toggle("is-indeterminate", indet);
+    tutorial_progress_fill.classList.toggle("is-paused", Boolean(last_progress.paused));
+    tutorial_progress_fill.style.width = is_ready_to_launch ? "100%" : (indet ? "" : `${clamped}%`);
+  }
+
+  if (progress_block) {
+    progress_block.hidden = is_ready_to_launch || discord_unavailable;
+  }
+  if (launch_block) {
+    launch_block.hidden = !is_ready_to_launch || discord_unavailable;
+  }
+  if (start_button_text) {
+    start_button_text.textContent = get_launch_button_label();
+  }
+  if (start_button) {
+    start_button.disabled = game_launched || !is_ready_to_launch;
+  }
+}
+
+function set_loading_state({text, percent = null, indeterminate = false, paused = false}) {
+  if (typeof text === "string") last_progress.text = text;
+  last_progress.percent = percent;
+  last_progress.indeterminate = indeterminate;
+  last_progress.paused = paused;
+  update_progress_ui();
+}
+
+function show_error_banner(message, {can_retry = false} = {}) {
+  if (!error_block || !error_text) return;
+  error_text.textContent = message;
+  error_block.hidden = false;
+  if (retry_button) {
+    retry_button.hidden = !can_retry;
+  }
+  if (retry_button_text) {
+    retry_button_text.textContent = i18n.t("retry");
+  }
+}
+
+function hide_error_banner() {
+  if (error_block) error_block.hidden = true;
+}
+
+function render_quality_modal() {
+  if (!quality_modal) return;
+  quality_modal.hidden = !is_paused_for_quality;
+  if (!is_paused_for_quality) return;
+
+  if (quality_modal_title) quality_modal_title.textContent = i18n.t("qualityTitle");
+  if (quality_modal_badge) quality_modal_badge.textContent = i18n.t("qualityPausedBadge");
+  if (quality_modal_hint) quality_modal_hint.textContent = i18n.t("qualityHint");
+  if (quality_resume_text) quality_resume_text.textContent = i18n.t("resume");
+  if (quality_apply_text) quality_apply_text.textContent = i18n.t("applyContinue");
+
+  if (!quality_option_list) return;
+  quality_option_list.innerHTML = VALID_QUALITIES.map((q) => {
+    let is_cached = Boolean(cached_qualities[q]);
+    let is_rec = q === recommended_quality;
+    let tag_text = is_cached
+      ? i18n.t("qualityCached")
+      : (is_rec
+          ? i18n.t("qualityRecommended")
+          : (q === "low" ? i18n.t("qualityFastest") : i18n.t("qualitySharpest")));
+    let selected = draft_quality === q;
+    return `
+      <button type="button" class="quality-opt ${selected ? "is-selected" : ""}" data-pick-quality="${q}" aria-pressed="${selected}">
+        <span class="quality-opt-name">${escape_html(get_quality_display_name(q))}</span>
+        <span class="quality-opt-size">${QUALITY_SIZES_MB[q]} MB</span>
+        <span class="quality-opt-tag ${is_cached ? "" : "is-muted"}">${escape_html(tag_text)}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+function render_tutorial_modal() {
+  if (!tutorial_modal) return;
+  tutorial_modal.hidden = !tutorial_open;
+  if (!tutorial_open) return;
+
+  let mobile = is_mobile_ui();
+  let k = get_desktop_keys();
+  let steps = [
+    {
+      title: mobile ? i18n.t("touchControlsTitle") : i18n.t("controlsTitle"),
+      html: `
+        <p style="margin-bottom:10px">${escape_html(mobile ? i18n.t("tutStep1Mobile") : i18n.t("tutStep1Desktop"))}</p>
+        <div style="display:flex;justify-content:center;margin-bottom:10px">${render_control_switcher_html()}</div>
+        ${mobile
+          ? `
+            <div class="mobile-br-grid">
+              <div class="mobile-br-cell">
+                <span class="touch-icon-circle" style="width:30px;height:30px"><img src="/ui/gift.png" alt=""></span>
+                <span class="br-cell-text"><span class="br-cell-title">${escape_html(i18n.t("itemTitle"))}</span><span class="br-cell-sub">${escape_html(i18n.t("itemSub"))}</span></span>
+              </div>
+              <div class="mobile-br-cell">
+                <span class="touch-icon-circle" style="width:30px;height:30px"><img src="/ui/nitro.png" alt=""></span>
+                <span class="br-cell-text"><span class="br-cell-title">${escape_html(i18n.t("nitroTitle"))}</span><span class="br-cell-sub">${escape_html(i18n.t("nitroSub"))}</span></span>
+              </div>
+              <div class="mobile-br-cell">
+                <span class="touch-icon-circle" style="width:30px;height:30px"><img src="/ui/wing_mirror.png" alt=""></span>
+                <span class="br-cell-text"><span class="br-cell-title">${escape_html(i18n.t("mirrorTitle"))}</span><span class="br-cell-sub">${escape_html(i18n.t("mirrorSub"))}</span></span>
+              </div>
+              <div class="mobile-br-cell">
+                <span class="touch-icon-circle" style="width:30px;height:30px"><img src="/ui/drift.png" alt=""></span>
+                <span class="br-cell-text"><span class="br-cell-title">${escape_html(i18n.t("driftTitle"))}</span><span class="br-cell-sub">${escape_html(i18n.t("driftSub"))}</span></span>
+              </div>
+            </div>
+          `
+          : `
+            <div class="kbd-actions-grid">
+              <div class="kbd-action-row"><span class="keycap is-accent">${escape_html(k.move.join(""))}</span><span>${escape_html(i18n.t("driveSteer"))}</span></div>
+              <div class="kbd-action-row"><span class="keycap">${escape_html(k.item)}</span><span>${escape_html(i18n.t("firePowerup"))}</span></div>
+              <div class="kbd-action-row"><span class="keycap">${escape_html(k.drift)}</span><span>${escape_html(i18n.t("driftSkid"))}</span></div>
+              <div class="kbd-action-row"><span class="keycap">${escape_html(k.nitro)}</span><span>${escape_html(i18n.t("nitroBoost"))}</span></div>
+            </div>
+          `}
+      `,
+    },
+    {
+      title: i18n.t("tutStep2Title"),
+      html: `
+        <p style="margin-bottom:8px">${i18n.t("tutStep2Body1")}</p>
+        <p>${mobile ? i18n.t("tutStep2Body2Mobile") : i18n.t("tutStep2Body2Desktop", {key: escape_html(k.drift)})}</p>
+      `,
+    },
+    {
+      title: i18n.t("tutStep3Title"),
+      html: `
+        <p style="margin-bottom:8px">${i18n.t("tutStep3Body1")}</p>
+        <p>${mobile ? i18n.t("tutStep3Body2Mobile") : i18n.t("tutStep3Body2Desktop")}</p>
+      `,
+    },
+  ];
+
+  let idx = Math.max(0, Math.min(steps.length - 1, tutorial_step));
+  tutorial_step = idx;
+  let cur = steps[idx];
+  let is_last = idx === steps.length - 1;
+
+  if (tutorial_modal_title) tutorial_modal_title.textContent = cur.title;
+  if (tutorial_body) tutorial_body.innerHTML = cur.html;
+  if (tutorial_dots) {
+    tutorial_dots.innerHTML = steps
+      .map((_, i) => `<span class="tut-step-pill ${i === idx ? "is-active" : ""}" data-tut-step="${i}"></span>`)
+      .join("");
+  }
+  if (tutorial_skip_text) tutorial_skip_text.textContent = i18n.t("skip");
+  if (tutorial_back_btn) tutorial_back_btn.hidden = idx === 0;
+  if (tutorial_back_text) tutorial_back_text.textContent = i18n.t("back");
+  if (tutorial_next_btn) {
+    tutorial_next_btn.classList.toggle("stk-btn-green", is_last);
+  }
+  if (tutorial_next_text) {
+    tutorial_next_text.textContent = is_last
+      ? (is_ready_to_launch ? get_launch_button_label() : i18n.t("gotIt"))
+      : i18n.t("next");
+  }
+  update_progress_ui();
+}
+
+function render_all_ui() {
+  render_context_pill();
+  render_quality_chip();
+  render_controls_stage();
+  render_tip();
+  render_credits();
+  update_progress_ui();
+  render_quality_modal();
+  render_tutorial_modal();
+}
+
+function update_locale_from_environment() {
+  let next_locale = resolve_launcher_locale({
+    search: window.location.search,
+    discord_auth: globalThis.discordAuth || null,
+    discord_sdk: globalThis.discordSdk || null,
+    navigator_obj: navigator,
+  });
+  if (next_locale !== i18n.locale) {
+    i18n = create_translator(next_locale);
+    document.documentElement.lang = i18n.locale;
+  }
+  render_all_ui();
+}
+
+function apply_track_backdrop(pending_tt, manifest) {
+  if (!stk_backdrop) return;
+  let url = resolve_track_backdrop_url(pending_tt, manifest);
+  if (url === DEFAULT_BACKDROP_URL) return;
+  let probe = new Image();
+  probe.onload = () => {
+    stk_backdrop.style.backgroundImage = `url("${url}")`;
+  };
+  probe.src = url;
+}
+
+function handle_set_keyboard_layout(layout_name) {
+  let next = layout_name === "wasd" ? "wasd" : "arrows";
+  active_desktop_layout = next;
+  try {
+    if (globalThis.stkKeyboardLayout && typeof globalThis.stkKeyboardLayout.setSavedLayout === "function") {
+      globalThis.stkKeyboardLayout.setSavedLayout(
+        next === "wasd" ? KEYBOARD_LAYOUT_WASD : KEYBOARD_LAYOUT_DEFAULT
+      );
+    }
+  }
+  catch {}
+  log_lifecycle("launcher_keyboard_layout_changed", {layout: next});
+  render_controls_stage();
+  if (tutorial_open) render_tutorial_modal();
+  flash_saved_toast();
+}
+
+function handle_set_mobile_steering(steer_name) {
+  let next = steer_name === "gyro" ? "gyro" : "wheel";
+  active_mobile_steer = next;
+  try {
+    if (globalThis.stkMotionSensors && typeof globalThis.stkMotionSensors.setSavedControlMode === "function") {
+      globalThis.stkMotionSensors.setSavedControlMode(next === "gyro" ? 3 : 1);
+    }
+  }
+  catch {}
+  if (next === "gyro") {
+    maybe_probe_motion_sensors_on_gesture();
+  }
+  log_lifecycle("launcher_mobile_steering_changed", {mode: next});
+  render_controls_stage();
+  if (tutorial_open) render_tutorial_modal();
+  flash_saved_toast();
+}
+
+// ============================================================
+// Telemetry & Diagnostics
+// ============================================================
 function log_lifecycle(event_name, details = {}) {
   try {
     if (!telemetry) return;
@@ -151,19 +770,18 @@ async function emit_environment_diagnostics() {
   try {
     let diag = await collect_environment_diagnostics({global_scope: globalThis});
     let recommended = recommend_quality(diag);
+    recommended_quality = recommended;
     diag.recommended_quality = recommended;
 
-    if (!user_selected_quality && !game_started) {
-      select_quality(recommended);
-      let rec_btn = quality_buttons.find((b) => b.dataset.quality === recommended);
-      let hint = rec_btn && rec_btn.querySelector(".quality-hint");
-      if (hint) {
-        hint.textContent = "Recommended";
-      }
+    if (!saved_initial_quality && !is_preparing && !is_ready_to_launch && !game_launched) {
+      selected_quality = recommended;
+      draft_quality = recommended;
+      render_quality_chip();
     }
 
     if (telemetry) {
       telemetry.enrich({
+        quality: selected_quality,
         webgl_renderer: typeof diag.webgl_renderer === "string" ? diag.webgl_renderer : "",
         platform_kind: diag.is_mobile ? "mobile" : "desktop",
       });
@@ -209,22 +827,17 @@ function emit_motion_sensor_probe({trigger = "load", request_permission = false}
 
 function maybe_probe_motion_sensors_on_gesture() {
   if (gesture_sensor_probe_started) return;
-  if (typeof globalThis.stkIsMobileTouch === "function" && !globalThis.stkIsMobileTouch()) {
+  if (!needs_ios_motion_permission({
+    is_mobile: is_mobile_ui(),
+    mobile_steer_mode: active_mobile_steer,
+    global_scope: globalThis,
+  })) {
     return;
   }
-  let needs_permission =
-    (typeof DeviceOrientationEvent !== "undefined" &&
-      typeof DeviceOrientationEvent.requestPermission === "function") ||
-    (typeof DeviceMotionEvent !== "undefined" &&
-      typeof DeviceMotionEvent.requestPermission === "function");
-  if (!needs_permission) return;
   gesture_sensor_probe_started = true;
   emit_motion_sensor_probe({trigger: "user_gesture", request_permission: true});
 }
 
-// Dynamic per-batch metadata: the user agent plus best-effort available-memory
-// and load-timing figures. Build/data version, quality and the Discord user id
-// are attached separately via telemetry.enrich() once they are known.
 function telemetry_metadata() {
   let meta = {};
   try {
@@ -261,32 +874,50 @@ function set_config(next_config) {
   globalThis.config = config;
 }
 
+// ============================================================
+// IndexedDB Asset Cache & Streaming Unpack (with Abort Support)
+// ============================================================
+function create_abort_error() {
+  try {
+    return new DOMException("Loading paused", "AbortError");
+  }
+  catch {
+    let err = new Error("Loading paused");
+    err.name = "AbortError";
+    return err;
+  }
+}
+
+function is_abort_error(err) {
+  return Boolean(err && (err.name === "AbortError" || err.code === 20));
+}
+
+function check_aborted(signal) {
+  if (signal && signal.aborted) {
+    throw create_abort_error();
+  }
+}
+
 function load_db() {
   if (db) return db;
   return new Promise((resolve, reject) => {
     let request = indexedDB.open(db_name, 1);
-    request.onerror = (event) => {
-      reject(event);
-    };
+    request.onerror = (event) => reject(event);
     request.onsuccess = (event) => {
       db = event.target.result;
       resolve(db);
     };
     request.onupgradeneeded = (event) => {
-      let db = event.target.result;
-      db.createObjectStore(store_name);
+      let next_db = event.target.result;
+      next_db.createObjectStore(store_name);
     };
   });
 }
 
 function request_async(request) {
   return new Promise((resolve, reject) => {
-    request.onerror = (event) => {
-      reject(event);
-    };
-    request.onsuccess = () => {
-      resolve(request.result);
-    };
+    request.onerror = (event) => reject(event);
+    request.onsuccess = () => resolve(request.result);
   });
 }
 
@@ -301,8 +932,7 @@ async function delete_db() {
 async function load_store() {
   await load_db();
   let transaction = db.transaction(store_name, "readwrite");
-  let store = transaction.objectStore(store_name);
-  return store;
+  return transaction.objectStore(store_name);
 }
 
 async function check_db(key) {
@@ -320,17 +950,34 @@ async function write_db(key, data) {
   return await request_async(store.put(data, key));
 }
 
-async function fetch_manifest(url) {
+async function refresh_cached_qualities() {
+  try {
+    let version = await get_data_version();
+    let stored_ver = (await check_db("/version")) ? await read_db("/version") : null;
+    if (String(stored_ver) !== String(version)) {
+      cached_qualities = {low: false, mid: false, high: false};
+      return;
+    }
+    for (let q of VALID_QUALITIES) {
+      cached_qualities[q] = Boolean(await check_db(`/game/data_${q}.tar.gz`));
+    }
+  }
+  catch {
+    cached_qualities = {low: false, mid: false, high: false};
+  }
+}
+
+async function fetch_manifest(url, signal) {
+  check_aborted(signal);
   let path = url.split("/");
   let filename = path.pop();
   let base_url = path.join("/");
 
   set_loading_state({
-    text: `Downloading manifest for ${filename}...`,
+    text: i18n.t("statusAssets"),
     indeterminate: true,
-    spinning: true,
   });
-  let r1 = await fetch(url + ".manifest");
+  let r1 = await fetch(url + ".manifest", {signal});
   if (!r1.ok) {
     throw new Error(`Failed to fetch manifest ${url}.manifest (HTTP ${r1.status})`);
   }
@@ -340,75 +987,79 @@ async function fetch_manifest(url) {
   return {filename, base_url, size: Number.isFinite(size) ? size : 0, chunks};
 }
 
-async function* stream_manifest_chunks({filename, base_url, size, chunks}) {
+async function* stream_manifest_chunks({base_url, size, chunks}, signal) {
   let chunk_count = chunks.length;
   let downloaded_bytes = 0;
-  let mb_total = Math.floor(size / (1024 ** 2));
   let prefetch = (chunk_name) => {
-    let p = fetch(`${base_url}/${chunk_name}`);
-    // Suppress unhandledrejection if an earlier chunk aborts before we await p.
+    let p = fetch(`${base_url}/${chunk_name}`, {signal});
     p.catch(() => {});
     return p;
   };
   let next_fetch = chunk_count > 0 ? prefetch(chunks[0]) : null;
 
   for (let i = 0; i < chunk_count; i++) {
+    check_aborted(signal);
     let chunk_name = chunks[i];
     let current_fetch = next_fetch;
-    // Prefetch the next chunk while decompressing and unpacking the current one.
     next_fetch = i + 1 < chunk_count ? prefetch(chunks[i + 1]) : null;
 
     let response = await current_fetch;
+    check_aborted(signal);
     if (!response.ok) {
       throw new Error(`Failed to fetch chunk ${chunk_name} (HTTP ${response.status})`);
     }
 
     if (response.body && typeof response.body.getReader === "function") {
       let reader = response.body.getReader();
-      while (true) {
-        let {done, value} = await reader.read();
-        if (done) break;
-        if (!value || value.length === 0) continue;
-        downloaded_bytes += value.length;
-        let mb_progress = Math.floor(downloaded_bytes / (1024 ** 2));
-        let pct = size > 0 ? Math.min(99, (downloaded_bytes / size) * 100) : 0;
-        set_loading_state({
-          text: `Downloading & unpacking ${filename}... (${mb_progress}/${mb_total} MiB, chunk ${i + 1}/${chunk_count})`,
-          percent: pct,
-          indeterminate: false,
-          spinning: true,
-        });
-        yield value;
+      try {
+        while (true) {
+          check_aborted(signal);
+          let {done, value} = await reader.read();
+          if (done) break;
+          if (!value || value.length === 0) continue;
+          downloaded_bytes += value.length;
+          let pct = size > 0 ? Math.min(92, (downloaded_bytes / size) * 92) : 0;
+          set_loading_state({
+            text: i18n.t("statusAssets"),
+            percent: pct,
+            indeterminate: false,
+          });
+          yield value;
+        }
+      }
+      catch (err) {
+        try { reader.cancel(); } catch {}
+        throw err;
       }
     }
     else {
       let bytes = new Uint8Array(await response.arrayBuffer());
+      check_aborted(signal);
       downloaded_bytes += bytes.length;
-      let mb_progress = Math.floor(downloaded_bytes / (1024 ** 2));
-      let pct = size > 0 ? Math.min(99, (downloaded_bytes / size) * 100) : 0;
+      let pct = size > 0 ? Math.min(92, (downloaded_bytes / size) * 92) : 0;
       set_loading_state({
-        text: `Downloading & unpacking ${filename}... (${mb_progress}/${mb_total} MiB, chunk ${i + 1}/${chunk_count})`,
+        text: i18n.t("statusAssets"),
         percent: pct,
         indeterminate: false,
-        spinning: true,
       });
       yield bytes;
     }
   }
 }
 
-async function extract_tar(url, fs_path, use_cache = false) {
+async function extract_tar(url, fs_path, use_cache = false, signal = null) {
+  check_aborted(signal);
   let filename = url.split("/").pop();
   let fs_writer = create_fs_tar_writer(FS, fs_path);
 
   if (use_cache && await check_db(url)) {
     set_loading_state({
-      text: `Unpacking ${filename} from browser cache...`,
+      text: i18n.t("statusUnpacking"),
       percent: 0,
       indeterminate: false,
-      spinning: true,
     });
     await wait_for_frame();
+    check_aborted(signal);
     let t_start = performance.now();
     let meta = await read_db(url);
     let chunk_count = meta && typeof meta.chunk_count === "number" ? meta.chunk_count : 0;
@@ -416,27 +1067,28 @@ async function extract_tar(url, fs_path, use_cache = false) {
     let parser = create_tar_stream_parser({on_entry: fs_writer.write_entry});
 
     for (let i = 0; i < chunk_count; i++) {
-      let pct = chunk_count > 0 ? (i / chunk_count) * 100 : 0;
+      check_aborted(signal);
+      let pct = chunk_count > 0 ? (i / chunk_count) * 92 : 0;
       set_loading_state({
-        text: `Unpacking cached assets... (${i + 1}/${chunk_count})`,
+        text: i18n.t("statusUnpacking"),
         percent: pct,
         indeterminate: false,
-        spinning: true,
       });
       let chunk_array = await read_db(url + "." + i);
+      check_aborted(signal);
       if (chunk_array && chunk_array.length) {
         total_bytes += chunk_array.length;
         parser.push(chunk_array);
       }
     }
 
+    check_aborted(signal);
     let stats = parser.finish();
     let duration_ms = Math.round(performance.now() - t_start);
     set_loading_state({
-      text: `Unpacked ${filename}`,
-      percent: 100,
+      text: i18n.t("statusUnpacking"),
+      percent: 94,
       indeterminate: false,
-      spinning: true,
     });
     log_lifecycle("assets_cache_hit", {
       filename,
@@ -448,7 +1100,7 @@ async function extract_tar(url, fs_path, use_cache = false) {
     return;
   }
 
-  let manifest = await fetch_manifest(url);
+  let manifest = await fetch_manifest(url, signal);
   let t0 = performance.now();
   log_lifecycle("assets_download_start", {
     filename,
@@ -462,7 +1114,7 @@ async function extract_tar(url, fs_path, use_cache = false) {
     ? create_chunk_accumulator({
         chunk_size: DEFAULT_CACHE_CHUNK_SIZE,
         on_chunk: async (idx, slab) => {
-          if (cache_failed) return;
+          if (cache_failed || (signal && signal.aborted)) return;
           try {
             await write_db(url + "." + idx, slab);
           }
@@ -475,17 +1127,20 @@ async function extract_tar(url, fs_path, use_cache = false) {
     : null;
 
   let result = await decompress_and_untar_stream({
-    compressed_chunks: stream_manifest_chunks(manifest),
+    compressed_chunks: stream_manifest_chunks(manifest, signal),
     on_entry: fs_writer.write_entry,
     on_decompressed_chunk: cache_acc ? (chunk) => cache_acc.push(chunk) : null,
     pako_impl: pako,
   });
 
+  check_aborted(signal);
+
   if (cache_acc && !cache_failed) {
     try {
       let cached_meta = await cache_acc.finish();
-      if (!cache_failed) {
+      if (!cache_failed && !(signal && signal.aborted)) {
         await write_db(url, cached_meta);
+        cached_qualities[selected_quality] = true;
       }
     }
     catch (err) {
@@ -496,10 +1151,9 @@ async function extract_tar(url, fs_path, use_cache = false) {
 
   let total_ms = Math.round(performance.now() - t0);
   set_loading_state({
-    text: `Unpacked ${filename}`,
-    percent: 100,
+    text: i18n.t("statusAssets"),
+    percent: 94,
     indeterminate: false,
-    spinning: true,
   });
   log_lifecycle("assets_untar_done", {
     filename,
@@ -514,30 +1168,26 @@ async function extract_tar(url, fs_path, use_cache = false) {
 }
 
 async function get_data_version() {
-  // The asset packer writes a content-derived token to /game/data_version.txt
-  // every time the bundles are (re)generated. Fetching it here means the cached
-  // assets are invalidated automatically whenever the packed data changes, so
-  // nobody has to remember to bump a constant. Fall back to data_version if the
-  // file is missing (older deploy) so behaviour is unchanged in that case.
   try {
-    let response = await fetch("/game/data_version.txt", { cache: "no-cache" });
+    let response = await fetch("/game/data_version.txt", {cache: "no-cache"});
     if (response.ok) {
       let version = (await response.text()).trim();
       if (version) return version;
     }
-  } catch {}
+  }
+  catch {}
   return data_version;
 }
 
-async function apply_gui_overlay(url, fs_path) {
-  let response = await fetch(url, { cache: "no-cache" });
-  if (response.status === 404) {
-    return;
-  }
+async function apply_gui_overlay(url, fs_path, signal) {
+  check_aborted(signal);
+  let response = await fetch(url, {cache: "no-cache", signal});
+  if (response.status === 404) return;
   if (!response.ok) {
     throw new Error(`Failed to fetch GUI overlay (${response.status})`);
   }
   let compressed = new Uint8Array(await response.arrayBuffer());
+  check_aborted(signal);
   let stats = await unpack_gzip_tar_to_fs({
     compressed,
     fs: FS,
@@ -551,37 +1201,41 @@ async function apply_gui_overlay(url, fs_path) {
   });
 }
 
-async function apply_po_overlay(url, version_url, fs_path) {
+async function apply_po_overlay(url, version_url, fs_path, signal) {
+  check_aborted(signal);
   let po_version = null;
   try {
-    let ver_resp = await fetch(version_url, { cache: "no-cache" });
-    if (ver_resp.status === 404) {
-      return;
-    }
+    let ver_resp = await fetch(version_url, {cache: "no-cache", signal});
+    if (ver_resp.status === 404) return;
     if (ver_resp.ok) {
       po_version = (await ver_resp.text()).trim() || null;
     }
   }
-  catch {
+  catch (err) {
+    if (is_abort_error(err)) throw err;
     return;
   }
 
   let compressed = null;
   let cached = false;
-  if (po_version && await check_db("/po_version") && (await read_db("/po_version")) === po_version && await check_db(url)) {
+  if (
+    po_version &&
+    await check_db("/po_version") &&
+    (await read_db("/po_version")) === po_version &&
+    await check_db(url)
+  ) {
     compressed = await read_db(url);
     cached = true;
   }
 
   if (!(compressed instanceof Uint8Array)) {
-    let response = await fetch(url, { cache: "no-cache" });
-    if (response.status === 404) {
-      return;
-    }
+    let response = await fetch(url, {cache: "no-cache", signal});
+    if (response.status === 404) return;
     if (!response.ok) {
       throw new Error(`Failed to fetch PO overlay (${response.status})`);
     }
     compressed = new Uint8Array(await response.arrayBuffer());
+    check_aborted(signal);
     cached = false;
     if (po_version) {
       try {
@@ -592,10 +1246,7 @@ async function apply_po_overlay(url, version_url, fs_path) {
     }
   }
 
-  try {
-    FS.mkdir(fs_path + "/po");
-  }
-  catch {}
+  try { FS.mkdir(fs_path + "/po"); } catch {}
   let stats = await unpack_gzip_tar_to_fs({
     compressed,
     fs: FS,
@@ -611,19 +1262,22 @@ async function apply_po_overlay(url, version_url, fs_path) {
   });
 }
 
-async function load_data() {
-  //check if we need to update the assets bundle
+async function load_data(quality, signal) {
+  check_aborted(signal);
   let version = await get_data_version();
-  if (!await check_db("/version") || !(await read_db("/version") == version)) {
+  if (!await check_db("/version") || String(await read_db("/version")) !== String(version)) {
     await delete_db();
     await write_db("/version", version);
+    cached_qualities = {low: false, mid: false, high: false};
   }
 
-  let quality = selected_quality;
-  let data_url = `/game/data_${quality}.tar.gz`;
-  await extract_tar(data_url, "/data", true);
-  await apply_gui_overlay("/game/data_gui.tar.gz", "/data");
-  await apply_po_overlay("/game/data_po.tar.gz", "/game/data_po_version.txt", "/data");
+  if (loaded_data_quality !== quality) {
+    let data_url = `/game/data_${quality}.tar.gz`;
+    await extract_tar(data_url, "/data", true, signal);
+    await apply_gui_overlay("/game/data_gui.tar.gz", "/data", signal);
+    await apply_po_overlay("/game/data_po.tar.gz", "/game/data_po_version.txt", "/data", signal);
+    loaded_data_quality = quality;
+  }
 }
 
 async function load_idbfs() {
@@ -640,18 +1294,16 @@ function sync_idbfs(populate = false) {
       if (err) reject(err);
       else resolve();
     });
-  })
+  });
 }
 
 function wait_for_frame() {
-  return new Promise((resolve) => {requestAnimationFrame(resolve)});
+  return new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
 function set_websocket_url(url) {
-  if (typeof Module.websocket === "undefined") 
-    Module.websocket = {};
-  if (typeof SOCKFS.websocketArgs !== "undefined") 
-    SOCKFS.websocketArgs.url = url;
+  if (typeof Module.websocket === "undefined") Module.websocket = {};
+  if (typeof SOCKFS.websocketArgs !== "undefined") SOCKFS.websocketArgs.url = url;
   Module.websocket.url = url;
 }
 
@@ -671,17 +1323,396 @@ async function init_discord() {
   });
 }
 
+// ============================================================
+// Preparation (Auto-Load) & Launch Pipeline
+// ============================================================
+async function prepare_game() {
+  if (!launch_context || game_launched || discord_unavailable) return;
+
+  let my_gen = ++load_generation;
+  if (load_abort_controller) {
+    try { load_abort_controller.abort(); } catch {}
+  }
+  let controller = new AbortController();
+  load_abort_controller = controller;
+  let signal = controller.signal;
+
+  is_preparing = true;
+  is_ready_to_launch = false;
+  hide_error_banner();
+  render_quality_chip();
+
+  let quality = selected_quality;
+  if (telemetry) {
+    telemetry.enrich({quality});
+  }
+
+  let {connect_to_lobby, time_trial} = launch_context;
+  log_lifecycle("prepare_start", {
+    quality,
+    connect_to_lobby,
+    time_trial_id: time_trial ? time_trial.challenge_id : null,
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+  });
+
+  // Warm the multiplayer Activity server in parallel with asset unpacking so
+  // cold server launches do not block after assets finish.
+  if (
+    connect_to_lobby &&
+    !preconnect_promise &&
+    globalThis.stkLanBridge &&
+    typeof globalThis.stkLanBridge.preconnect === "function"
+  ) {
+    preconnect_promise = globalThis.stkLanBridge.preconnect({
+      on_status: (st) => {
+        if (load_generation !== my_gen || is_paused_for_quality || loaded_data_quality !== selected_quality) {
+          return;
+        }
+        if (st === "ready") {
+          set_loading_state({text: i18n.t("statusServer"), percent: 99, indeterminate: false});
+        }
+        else {
+          set_loading_state({text: i18n.t("statusServer"), percent: 96, indeterminate: true});
+        }
+      },
+    }).catch((err) => {
+      preconnect_promise = null;
+      throw err;
+    });
+  }
+
+  try {
+    await load_data(quality, signal);
+    check_aborted(signal);
+    await wait_for_frame();
+    check_aborted(signal);
+
+    if (time_trial && globalThis.stkTimeTrials) {
+      set_loading_state({
+        text: i18n.t("statusGhosts"),
+        percent: 96,
+        indeterminate: true,
+      });
+      await globalThis.stkTimeTrials.fetchChallengeAndGhosts(time_trial.challenge_id);
+      check_aborted(signal);
+    }
+    else if (connect_to_lobby && preconnect_promise) {
+      set_loading_state({
+        text: i18n.t("statusServer"),
+        percent: 96,
+        indeterminate: true,
+      });
+      await preconnect_promise;
+      check_aborted(signal);
+    }
+
+    if (globalThis.stkDiscordParticipants &&
+        typeof globalThis.stkDiscordParticipants.waitForInitialSync === "function") {
+      await globalThis.stkDiscordParticipants.waitForInitialSync(1500);
+    }
+    check_aborted(signal);
+
+    if (load_generation !== my_gen) return;
+
+    is_preparing = false;
+    is_ready_to_launch = true;
+    set_loading_state({
+      text: get_launch_button_label(),
+      percent: 100,
+      indeterminate: false,
+    });
+    if (tutorial_open) render_tutorial_modal();
+    log_lifecycle("prepare_ready", {
+      quality,
+      connect_to_lobby,
+      time_trial_id: time_trial ? time_trial.challenge_id : null,
+    });
+    if (telemetry) telemetry.flush();
+  }
+  catch (err) {
+    if (load_generation !== my_gen) return;
+    is_preparing = false;
+    if (is_abort_error(err)) {
+      log_lifecycle("prepare_paused", {quality});
+      return;
+    }
+    console.error("Failed to prepare game:", err);
+    if (telemetry) {
+      telemetry.record({
+        level: "error",
+        source: "error",
+        message: `prepare_game failed: ${err && err.stack ? err.stack : String(err)}`,
+      });
+      telemetry.flush();
+    }
+    set_loading_state({
+      text: i18n.t("statusFailed"),
+      percent: 0,
+      indeterminate: false,
+      paused: true,
+    });
+    show_error_banner(
+      `${i18n.t("statusFailed")}: ${err && err.message ? err.message : String(err)}`,
+      {can_retry: true}
+    );
+  }
+}
+
+async function launch_wasm() {
+  if (!is_ready_to_launch || game_launched || !launch_context) return;
+
+  // On iOS/WKWebView, DeviceOrientationEvent.requestPermission() must run
+  // synchronously inside the user-gesture stack (before the first await),
+  // and only when the user actually selected gyroscope steering.
+  maybe_probe_motion_sensors_on_gesture();
+
+  game_launched = true;
+  tutorial_open = false;
+  is_paused_for_quality = false;
+  if (quality_modal) quality_modal.hidden = true;
+  if (tutorial_modal) tutorial_modal.hidden = true;
+  render_quality_chip();
+  if (start_button) start_button.disabled = true;
+
+  let {connect_to_lobby, time_trial} = launch_context;
+  set_loading_state({
+    text: i18n.t("statusLaunching"),
+    percent: 100,
+    indeterminate: false,
+  });
+  log_lifecycle("start_clicked", {
+    quality: selected_quality,
+    connect_to_lobby,
+    time_trial_id: time_trial ? time_trial.challenge_id : null,
+    desktop_layout: active_desktop_layout,
+    mobile_steering: active_mobile_steer,
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+  });
+
+  try {
+    await wait_for_frame();
+    let launch_args = connect_to_lobby ? ["--connect-now=10.0.0.1:2759"] : [];
+    log_lifecycle("engine_launch", {
+      quality: selected_quality,
+      connect_to_lobby,
+      mobile_touch: is_mobile_ui(),
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+    });
+    if (telemetry) telemetry.flush();
+    if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.start === "function") {
+      globalThis.stkPerfMonitor.start();
+    }
+    run(launch_args);
+    if (info_container) {
+      info_container.classList.add("is-fading");
+      setTimeout(() => {
+        info_container.style.zIndex = 0;
+        info_container.style.display = "none";
+      }, 240);
+    }
+    sync_idbfs();
+    console.warn("Warning: Opening devtools may harm the game's performance.");
+  }
+  catch (err) {
+    game_launched = false;
+    console.error("Failed to launch game:", err);
+    if (telemetry) {
+      telemetry.record({
+        level: "error",
+        source: "error",
+        message: `launch_wasm failed: ${err && err.stack ? err.stack : String(err)}`,
+      });
+      telemetry.flush();
+    }
+    if (start_button) start_button.disabled = false;
+    render_quality_chip();
+    show_error_banner(
+      `${i18n.t("statusFailed")}: ${err && err.message ? err.message : String(err)}`,
+      {can_retry: true}
+    );
+  }
+}
+
+async function open_quality_picker() {
+  if (game_launched || discord_unavailable) return;
+  is_paused_for_quality = true;
+  draft_quality = selected_quality;
+
+  if (is_preparing && load_abort_controller) {
+    try { load_abort_controller.abort(); } catch {}
+    is_preparing = false;
+  }
+
+  if (!is_ready_to_launch) {
+    set_loading_state({
+      text: i18n.t("statusPaused"),
+      percent: last_progress.percent,
+      indeterminate: false,
+      paused: true,
+    });
+  }
+  render_quality_chip();
+  await refresh_cached_qualities();
+  render_quality_modal();
+}
+
+function close_quality_picker({apply = false} = {}) {
+  if (!is_paused_for_quality) return;
+  let changed = apply && draft_quality !== selected_quality;
+  if (apply) {
+    selected_quality = draft_quality;
+    set_saved_quality(selected_quality);
+    if (telemetry) telemetry.enrich({quality: selected_quality});
+    log_lifecycle("quality_changed", {quality: selected_quality});
+  }
+
+  is_paused_for_quality = false;
+  render_quality_chip();
+  render_quality_modal();
+
+  if (changed) {
+    is_ready_to_launch = false;
+    update_progress_ui();
+    prepare_game();
+  }
+  else if (!is_ready_to_launch && launch_context) {
+    prepare_game();
+  }
+}
+
+function open_tutorial(step = 0) {
+  tutorial_step = step;
+  tutorial_open = true;
+  render_tutorial_modal();
+}
+
+function close_tutorial({launch_if_ready = false} = {}) {
+  tutorial_open = false;
+  mark_tutorial_seen();
+  render_tutorial_modal();
+  if (launch_if_ready && is_ready_to_launch && !game_launched) {
+    launch_wasm();
+  }
+}
+
+// ============================================================
+// Event Listeners for Launcher UI
+// ============================================================
+if (quality_chip) {
+  quality_chip.addEventListener("click", () => open_quality_picker());
+}
+if (quality_resume_btn) {
+  quality_resume_btn.addEventListener("click", () => close_quality_picker({apply: false}));
+}
+if (quality_apply_btn) {
+  quality_apply_btn.addEventListener("click", () => close_quality_picker({apply: true}));
+}
+if (quality_option_list) {
+  quality_option_list.addEventListener("click", (e) => {
+    let btn = e.target.closest("[data-pick-quality]");
+    if (!btn) return;
+    draft_quality = btn.dataset.pickQuality;
+    render_quality_modal();
+  });
+}
+
+if (help_btn) {
+  help_btn.addEventListener("click", () => open_tutorial(0));
+}
+if (tutorial_skip_btn) {
+  tutorial_skip_btn.addEventListener("click", () => close_tutorial({launch_if_ready: false}));
+}
+if (tutorial_back_btn) {
+  tutorial_back_btn.addEventListener("click", () => {
+    tutorial_step = Math.max(0, tutorial_step - 1);
+    render_tutorial_modal();
+  });
+}
+if (tutorial_next_btn) {
+  tutorial_next_btn.addEventListener("click", () => {
+    if (tutorial_step >= 2) {
+      close_tutorial({launch_if_ready: true});
+    }
+    else {
+      tutorial_step += 1;
+      render_tutorial_modal();
+    }
+  });
+}
+if (tutorial_dots) {
+  tutorial_dots.addEventListener("click", (e) => {
+    let pill = e.target.closest("[data-tut-step]");
+    if (!pill) return;
+    tutorial_step = Number(pill.dataset.tutStep) || 0;
+    render_tutorial_modal();
+  });
+}
+
+// Delegated control-switcher clicks (works in both main card and tutorial modal)
+if (info_container) {
+  info_container.addEventListener("click", (e) => {
+    let kbd_btn = e.target.closest("[data-set-kbd]");
+    if (kbd_btn) {
+      handle_set_keyboard_layout(kbd_btn.dataset.setKbd);
+      return;
+    }
+    let steer_btn = e.target.closest("[data-set-steer]");
+    if (steer_btn) {
+      handle_set_mobile_steering(steer_btn.dataset.setSteer);
+    }
+  });
+}
+
+if (tip_strip) {
+  let cycle_tip = () => {
+    let tips = i18n.getTips();
+    if (tips.length > 0) {
+      tip_index = (tip_index + 1) % tips.length;
+      render_tip();
+    }
+  };
+  tip_strip.addEventListener("click", cycle_tip);
+  tip_strip.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      cycle_tip();
+    }
+  });
+}
+
+if (start_button) {
+  start_button.addEventListener("click", () => launch_wasm());
+}
+
+if (retry_button) {
+  retry_button.addEventListener("click", () => {
+    hide_error_banner();
+    prepare_game();
+  });
+}
+
+// Allow Enter / Space to launch on desktop when ready and no modal is open.
+window.addEventListener("keydown", (e) => {
+  if (game_launched || !is_ready_to_launch || is_paused_for_quality || tutorial_open) return;
+  if (e.target && (e.target.tagName === "BUTTON" || e.target.tagName === "A")) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    launch_wasm();
+  }
+});
+
+// ============================================================
+// Emscripten Runtime Bootstrap (main)
+// ============================================================
 async function main() {
   globalThis.ready = true;
-  // Start capturing as early as possible so engine output (once run() fires),
-  // console output and uncaught errors are all funnelled into the collector.
   init_telemetry_collector();
   log_lifecycle("runtime_ready");
-  set_loading_state({text: "Loading configuration...", indeterminate: true, spinning: true});
+  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
+
   await load_config();
   log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled)});
-  // Attach build/data version and the selected texture quality now that the
-  // config is loaded. get_data_version() falls back to the hard-coded version.
+
   try {
     let version = await get_data_version();
     if (telemetry) {
@@ -692,12 +1723,16 @@ async function main() {
     }
   }
   catch {}
-  set_loading_state({text: "Connecting...", indeterminate: true, spinning: true});
+
   await init_discord();
   if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
     globalThis.stkViewport.markDirty();
   }
-  // Attach the Discord user id when the Activity login succeeded.
+
+  // Re-sync platform (discordSdk.platform is now authoritative) and locale.
+  sync_saved_control_prefs();
+  update_locale_from_environment();
+
   try {
     let auth = globalThis.discordAuth;
     if (telemetry && auth && auth.user && auth.user.id) {
@@ -705,6 +1740,7 @@ async function main() {
     }
     log_lifecycle("discord_init_done", {
       authenticated: Boolean(auth && auth.user),
+      locale: i18n.locale,
       hardware_acceleration:
         typeof globalThis.discordHardwareAccelerationEnabled === "boolean"
           ? globalThis.discordHardwareAccelerationEnabled
@@ -712,12 +1748,9 @@ async function main() {
     });
   }
   catch {}
+
   let discord_username = get_discord_username(globalThis.discordAuth);
   if (discord_username) {
-    // In Discord Activities, skip mounting/reading IDBFS so stale saved
-    // profiles or config files cannot override the Discord username or
-    // re-trigger first-run setup dialogs.
-    set_loading_state({text: `Setting up profile for ${discord_username}...`, indeterminate: true, spinning: true});
     let profile = provision_discord_profile({
       fs: FS,
       discord_auth: globalThis.discordAuth,
@@ -745,7 +1778,7 @@ async function main() {
       }
     },
   });
-  globalThis.stkDiscordPresence.loadManifest();
+  let manifest_promise = globalThis.stkDiscordPresence.loadManifest();
   globalThis.stkDiscordPresence.update({phase: "loading"}, {force: true});
 
   globalThis.stkDiscordInvite = {
@@ -842,9 +1875,11 @@ async function main() {
     get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
     logger: console,
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
+    on_participants: (participants) => {
+      lobby_participants = Array.isArray(participants) ? participants : [];
+      render_context_pill();
+    },
   });
-  // Kick off background sync of connected Discord Activity participants so
-  // multiplayer lobby & in-race avatars are ready as soon as STK boots.
   globalThis.stkDiscordParticipants.start().catch((err) => {
     console.warn("Discord participant avatar sync failed:", err);
   });
@@ -863,11 +1898,6 @@ async function main() {
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
   });
 
-  if (discord_username && player_badge && player_badge_text) {
-    player_badge_text.textContent = `Playing as ${discord_username}`;
-    player_badge.classList.add("is-visible");
-  }
-
   let pending_tt = globalThis.stkTimeTrials.getPendingChallenge();
   let can_auto_join_lobby = Boolean(
     !pending_tt &&
@@ -877,53 +1907,34 @@ async function main() {
   );
 
   if (pending_tt) {
-    let label = pending_tt.track_name || pending_tt.track || "Time Trial";
-    if (pending_tt.is_daily && pending_tt.daily_number) {
-      let kart_suffix = pending_tt.kart_rule_label ? ` • ${pending_tt.kart_rule_label}` : "";
-      start_button.textContent = `Play Daily #${pending_tt.daily_number} — ${label}`;
-      set_loading_state({
-        text: `Daily #${pending_tt.daily_number} ready: ${label} (${pending_tt.laps} ${pending_tt.laps === 1 ? "lap" : "laps"}${kart_suffix})`,
-        percent: 100,
-        indeterminate: false,
-        spinning: false,
-      });
+    launch_context = {connect_to_lobby: false, time_trial: pending_tt};
+    render_context_pill();
+    // Apply track-specific blurred background once presence manifest resolves.
+    if (manifest_promise && typeof manifest_promise.then === "function") {
+      manifest_promise.then((manifest) => apply_track_backdrop(pending_tt, manifest)).catch(() => {});
     }
-    else {
-      start_button.textContent = `Play Time Trial — ${label}`;
-      set_loading_state({
-        text: `Time Trial ready: ${label} (${pending_tt.laps} ${pending_tt.laps === 1 ? "lap" : "laps"})`,
-        percent: 100,
-        indeterminate: false,
-        spinning: false,
-      });
+    if (!has_seen_tutorial()) {
+      open_tutorial(0);
     }
-    start_button.onclick = () => start_game({connect_to_lobby: false, time_trial: pending_tt});
-    start_button.disabled = false;
+    if (!is_paused_for_quality) {
+      prepare_game();
+    }
   }
   else if (can_auto_join_lobby) {
-    start_button.textContent = "Join Activity Lobby";
-    start_button.onclick = () => start_game({connect_to_lobby: true});
-    start_button.disabled = false;
-    set_loading_state({
-      text: "Ready to race! Choose texture quality and join your Discord Activity lobby.",
-      percent: 100,
-      indeterminate: false,
-      spinning: false,
-    });
+    launch_context = {connect_to_lobby: true, time_trial: null};
+    render_context_pill();
+    if (!has_seen_tutorial()) {
+      open_tutorial(0);
+    }
+    if (!is_paused_for_quality) {
+      prepare_game();
+    }
   }
   else {
-    start_button.disabled = true;
-    start_button.hidden = true;
-    for (let btn of quality_buttons) btn.disabled = true;
-    if (discord_unavailable_warning) {
-      discord_unavailable_warning.hidden = false;
-    }
-    set_loading_state({
-      text: "Discord connection unavailable.",
-      percent: 0,
-      indeterminate: false,
-      spinning: false,
-    });
+    discord_unavailable = true;
+    render_quality_chip();
+    update_progress_ui();
+    show_error_banner(i18n.t("discordUnavailableBody"), {can_retry: false});
     log_lifecycle("discord_unavailable", {
       has_frame_id: new URLSearchParams(window.location.search).has("frame_id"),
       has_auth: Boolean(globalThis.discordAuth && globalThis.discordAuth.user),
@@ -931,129 +1942,16 @@ async function main() {
       has_instance_id: Boolean(globalThis.discordSdk && globalThis.discordSdk.instanceId),
     });
   }
+
   if (telemetry) telemetry.flush();
 }
 
-async function start_game({connect_to_lobby = false, time_trial = null} = {}) {
-  // On iOS/WKWebView, DeviceOrientationEvent.requestPermission() must run
-  // synchronously inside the user-gesture stack (before the first await).
-  maybe_probe_motion_sensors_on_gesture();
-  game_started = true;
-  start_button.disabled = true;
-  for (let btn of quality_buttons) btn.disabled = true;
-  set_loading_state({text: "Loading game files...", indeterminate: true, spinning: true});
-  if (telemetry) {
-    telemetry.enrich({quality: selected_quality});
-  }
-  log_lifecycle("start_clicked", {
-    quality: selected_quality,
-    connect_to_lobby,
-    time_trial_id: time_trial ? time_trial.challenge_id : null,
-    viewport: `${window.innerWidth}x${window.innerHeight}`,
-  });
-  try {
-    await load_data();
-    await wait_for_frame();
-
-    if (time_trial && globalThis.stkTimeTrials) {
-      set_loading_state({
-        text: "Downloading Time Trial ghosts...",
-        indeterminate: true,
-        spinning: true,
-      });
-      await globalThis.stkTimeTrials.fetchChallengeAndGhosts(time_trial.challenge_id);
-      set_loading_state({
-        text: "Launching Time Trial...",
-        indeterminate: true,
-        spinning: true,
-      });
-    }
-    else if (connect_to_lobby && globalThis.stkLanBridge && typeof globalThis.stkLanBridge.preconnect === "function") {
-      let status_labels = {
-        connecting: "Connecting to multiplayer gateway...",
-        authenticating: "Authenticating with Discord...",
-        starting_server: "Starting game server for this Activity (first launch takes a few seconds)...",
-        waiting_for_server: "Waiting for Activity game server to finish starting...",
-        ready: "Game server ready! Launching SuperTuxKart...",
-      };
-      set_loading_state({
-        text: status_labels.connecting,
-        indeterminate: true,
-        spinning: true,
-      });
-      await globalThis.stkLanBridge.preconnect({
-        on_status: (st) => {
-          set_loading_state({
-            text: status_labels[st] || `Preparing lobby (${st})...`,
-            indeterminate: st !== "ready",
-            percent: st === "ready" ? 100 : null,
-            spinning: true,
-          });
-        },
-      });
-    }
-    else {
-      set_loading_state({
-        text: "Launching SuperTuxKart...",
-        indeterminate: true,
-        spinning: true,
-      });
-    }
-
-    if (globalThis.stkDiscordParticipants &&
-        typeof globalThis.stkDiscordParticipants.waitForInitialSync === "function") {
-      await globalThis.stkDiscordParticipants.waitForInitialSync(1500);
-    }
-
-    await wait_for_frame();
-    let launch_args = connect_to_lobby ? ["--connect-now=10.0.0.1:2759"] : [];
-    log_lifecycle("engine_launch", {
-      quality: selected_quality,
-      connect_to_lobby,
-      mobile_touch: globalThis.stkIsMobileTouch(),
-      viewport: `${window.innerWidth}x${window.innerHeight}`,
-    });
-    if (telemetry) telemetry.flush();
-    if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.start === "function") {
-      globalThis.stkPerfMonitor.start();
-    }
-    run(launch_args);
-    info_container.style.zIndex = 0;
-    info_container.style.display = "none";
-    sync_idbfs();
-
-    console.warn("Warning: Opening devtools may harm the game's performance.");
-  }
-  catch (err) {
-    console.error("Failed to start game:", err);
-    if (telemetry) {
-      telemetry.record({
-        level: "error",
-        source: "error",
-        message: `start_game failed: ${err && err.stack ? err.stack : String(err)}`,
-      });
-      telemetry.flush();
-    }
-    set_loading_state({
-      text: `Failed to start: ${err && err.message ? err.message : String(err)}`,
-      percent: 0,
-      indeterminate: false,
-      spinning: false,
-    });
-    start_button.disabled = false;
-    for (let btn of quality_buttons) btn.disabled = false;
-  }
-}
-
-Module["canvas"] = document.getElementById("canvas")
-// Diagnostics: if WebGL context creation is ever attempted on the canvas and
-// the browser rejects it, log the reason. If this never fires while the game
-// still reports "Could not initialize display!", it means getContext was never
-// called (i.e. SDL_CreateWindow failed before reaching context creation).
+// ============================================================
+// Global Bridges & Early Initialization
+// ============================================================
+Module["canvas"] = document.getElementById("canvas");
 Module["canvas"].addEventListener("webglcontextcreationerror", (e) => {
   let message = "webglcontextcreationerror: " + e.statusMessage;
-  // Route through the collector as an explicit error source, and keep printing
-  // to the real console so local debugging is unaffected.
   if (telemetry) {
     telemetry.record({level: "error", source: "error", message});
     telemetry.flush();
@@ -1071,6 +1969,7 @@ Module["canvas"].addEventListener("webglcontextrestored", () => {
     telemetry.record({level: "info", source: "engine", message: "webglcontextrestored"});
   }
 }, false);
+
 globalThis.main = main;
 globalThis.sync_idbfs = sync_idbfs;
 globalThis.load_idbfs = load_idbfs;
@@ -1130,9 +2029,11 @@ let scoreboard_sharer = create_scoreboard_sharer({
 globalThis.stkShareScoreboard = () => scoreboard_sharer.capture_and_share();
 globalThis.stkIsDiscordShareAvailable = () => is_discord_share_available(globalThis);
 
-// Initialize telemetry immediately on module load (before waiting for
-// Emscripten's runtime to become ready) so any early abort or wasm-instantiate
-// failure is drained and shipped even if main() never runs.
+// Render initial UI immediately so players see the STK stage before WASM compiles.
+sync_saved_control_prefs();
+document.documentElement.lang = i18n.locale;
+render_all_ui();
+
 init_telemetry_collector();
 emit_environment_diagnostics();
 
