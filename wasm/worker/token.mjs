@@ -7,6 +7,11 @@
 // (no extra `guilds` OAuth scope required), mints a standard HS256 JWT session
 // token, and checks for a pending Time Trial challenge launch from a chat embed.
 //
+// Also exports `handleLaunchPreview` (`GET /api/launch-preview`) so the loading
+// screen can display the Daily / Time Trial track badge and blurred track
+// backdrop in ~50-250ms before OAuth `authorize` + `token` + `authenticate`
+// complete, without consuming the pending launch row.
+//
 // Worker secrets (configured via `wrangler secret put ...`):
 //   DISCORD_CLIENT_ID      the Discord application (client) id.
 //   DISCORD_CLIENT_SECRET  the Discord application client secret.
@@ -27,7 +32,10 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 function json_response(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: {"Content-Type": "application/json"},
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -40,7 +48,131 @@ function is_valid_instance_id(instance_id) {
   );
 }
 
-export async function handleTokenExchange({request, env, fetch_impl = fetch, now_ms = Date.now()}) {
+function is_valid_snowflake(id) {
+  return typeof id === "string" && /^\d{15,22}$/.test(id);
+}
+
+function format_pending_time_trial(pending, now) {
+  if (!pending) return null;
+  let is_daily = pending.challenge_type === "daily" && Boolean(pending.day_key);
+  let daily_meta = {};
+  if (is_daily) {
+    let {expires_at_ms} = get_daily_window_ms(pending.day_key);
+    if (now >= expires_at_ms) {
+      return null;
+    }
+    let kart_rule_type = pending.kart_rule_type || "any";
+    let kart_rule_value = pending.kart_rule_value || null;
+    daily_meta = {
+      is_daily: true,
+      daily_number: get_daily_number(pending.day_key),
+      day_key: pending.day_key,
+      expires_at_ms,
+      kart_rule_type,
+      kart_rule_value,
+      kart_rule_label: format_kart_rule_label(kart_rule_type, kart_rule_value),
+    };
+  }
+  let track_info = get_track(pending.track);
+  return {
+    challenge_id: pending.challenge_id,
+    track: pending.track,
+    track_name: track_info ? track_info.name : pending.track,
+    difficulty: Number(pending.difficulty),
+    laps: Number(pending.laps),
+    reverse: Boolean(pending.reverse),
+    ...daily_meta,
+  };
+}
+
+/**
+ * Fast, read-only preview of a pending Time Trial / Daily launch for the
+ * loading screen (`GET /api/launch-preview?channel_id=...&instance_id=...`).
+ *
+ * Checks D1 first (~10ms): on normal Lobby launches with no pending challenge
+ * in the channel, returns `{pending_time_trial: null}` immediately with zero
+ * Discord API calls. Only when an unconsumed pending launch exists in the
+ * channel does it verify the live `activity-instances/{instance_id}` user list
+ * to match the exact launching player. Never consumes the row.
+ */
+export async function handleLaunchPreview({request, env, fetch_impl = fetch, now_ms = Date.now()}) {
+  if (request.method !== "GET") {
+    return new Response("Method Not Allowed", {status: 405});
+  }
+  let url = new URL(request.url);
+  let channel_id = url.searchParams.get("channel_id") || "";
+  let instance_id = url.searchParams.get("instance_id") || "";
+
+  if (!is_valid_snowflake(channel_id) || !env.TIME_TRIALS_DB) {
+    return json_response({pending_time_trial: null});
+  }
+
+  try {
+    let result = await env.TIME_TRIALS_DB
+      .prepare(
+        `SELECT p.user_id, p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
+                c.scope_type, c.scope_id,
+                c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
+         FROM pending_launches p
+         INNER JOIN challenges c ON c.challenge_id = p.challenge_id
+         WHERE p.channel_id = ? AND p.consumed = 0 AND p.expires_at > ?
+         ORDER BY p.expires_at DESC
+         LIMIT 5`
+      )
+      .bind(channel_id, now_ms)
+      .all();
+
+    let rows = result && Array.isArray(result.results) ? result.results : [];
+    if (rows.length === 0) {
+      return json_response({pending_time_trial: null});
+    }
+
+    if (!is_valid_instance_id(instance_id) || !env.DISCORD_BOT_TOKEN || !env.DISCORD_CLIENT_ID) {
+      return json_response({pending_time_trial: null});
+    }
+
+    let inst_resp = await fetch_impl(
+      `${DISCORD_API_BASE}/applications/${encodeURIComponent(env.DISCORD_CLIENT_ID)}/activity-instances/${encodeURIComponent(instance_id)}`,
+      {headers: {Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`}}
+    );
+    if (!inst_resp.ok) {
+      return json_response({pending_time_trial: null});
+    }
+
+    let inst = await inst_resp.json();
+    let users = Array.isArray(inst.users) ? inst.users.map(String) : [];
+    let location = inst.location || {};
+    if (location.channel_id && String(location.channel_id) !== channel_id) {
+      return json_response({pending_time_trial: null});
+    }
+    let scope_type = location.guild_id ? "guild" : "dm";
+    let scope_id = String(location.guild_id || channel_id);
+
+    let matched = rows.find(
+      (r) =>
+        users.includes(String(r.user_id)) &&
+        r.scope_type === scope_type &&
+        r.scope_id === scope_id
+    );
+    if (!matched) {
+      return json_response({pending_time_trial: null});
+    }
+
+    let formatted = format_pending_time_trial(matched, now_ms);
+    if (!formatted) {
+      return json_response({pending_time_trial: null});
+    }
+
+    // Omit challenge_id from the unauthenticated preview; authoritative /api/token supplies it.
+    let {challenge_id: _omit, ...preview} = formatted;
+    return json_response({pending_time_trial: preview});
+  }
+  catch {
+    return json_response({pending_time_trial: null});
+  }
+}
+
+export async function handleTokenExchange({request, env, ctx = null, fetch_impl = fetch, now_ms = Date.now()}) {
   let payload;
   try {
     payload = await request.json();
@@ -108,8 +240,7 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch, now
       ]);
 
       if (user_resp.ok && inst_resp.ok) {
-        let user = await user_resp.json();
-        let inst = await inst_resp.json();
+        let [user, inst] = await Promise.all([user_resp.json(), inst_resp.json()]);
         let users = Array.isArray(inst.users) ? inst.users : [];
         let location = inst.location || {};
 
@@ -118,51 +249,27 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch, now
           let scope_id = String(location.guild_id || location.channel_id);
           let channel_id = String(location.channel_id);
           let display_name = String(user.global_name || user.username || "Player");
+          let now = now_ms;
 
-          let guild_member = null;
-          if (location.guild_id) {
-            try {
-              let member_resp = await fetch_impl(
+          // Run guild member lookup, JWT signing, and pending_launches query in parallel.
+          let member_promise = location.guild_id
+            ? fetch_impl(
                 `${DISCORD_API_BASE}/users/@me/guilds/${encodeURIComponent(location.guild_id)}/member`,
                 {headers: {Authorization: `Bearer ${result.access_token}`}}
-              );
-              if (member_resp.ok) {
-                let member = await member_resp.json();
-                guild_member = {
-                  guild_id: String(location.guild_id),
-                  guild_nick: member && member.nick ? String(member.nick) : null,
-                  guild_avatar: member && member.avatar ? String(member.avatar) : null,
-                };
-              }
-            }
-            catch {
-              // Fail-open if guilds.members.read was not granted or Discord API errored
-            }
-          }
+              )
+                .then(async (member_resp) => {
+                  if (!member_resp.ok) return null;
+                  let member = await member_resp.json();
+                  return {
+                    guild_id: String(location.guild_id),
+                    guild_nick: member && member.nick ? String(member.nick) : null,
+                    guild_avatar: member && member.avatar ? String(member.avatar) : null,
+                  };
+                })
+                .catch(() => null)
+            : Promise.resolve(null);
 
-          if (env.TIME_TRIALS_DB) {
-            let now = now_ms;
-            await upsert_user(env.TIME_TRIALS_DB, {
-              user_id: String(user.id),
-              username: String(user.username || "Player"),
-              display_name,
-              avatar: user.avatar ? String(user.avatar) : null,
-            }, now);
-            await ensure_scope_member(env.TIME_TRIALS_DB, {
-              scope_type,
-              scope_id,
-              user_id: String(user.id),
-              guild_nick: guild_member ? guild_member.guild_nick : null,
-              guild_avatar: guild_member ? guild_member.guild_avatar : null,
-              update_guild_profile: Boolean(guild_member),
-            }, now);
-          }
-
-          if (guild_member) {
-            out.guild_member = guild_member;
-          }
-
-          out.session_token = await sign_jwt(
+          let jwt_promise = sign_jwt(
             {
               iss: "supertuxkart-wasm",
               sub: String(user.id),
@@ -177,24 +284,36 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch, now
             {ttl_seconds: 3600}
           );
 
-          // Check for a pending Time Trial launch triggered by clicking "Play Time Trial" / "Play Daily".
-          if (env.TIME_TRIALS_DB) {
-            let now = now_ms;
-            let pending = await env.TIME_TRIALS_DB
-              .prepare(
-                `SELECT p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
-                        c.scope_type, c.scope_id,
-                        c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
-                 FROM pending_launches p
-                 INNER JOIN challenges c ON c.challenge_id = p.challenge_id
-                 WHERE p.user_id = ? AND p.channel_id = ?
-                   AND p.consumed = 0 AND p.expires_at > ?`
-              )
-              .bind(String(user.id), channel_id, now)
-              .first();
+          let pending_promise = env.TIME_TRIALS_DB
+            ? env.TIME_TRIALS_DB
+                .prepare(
+                  `SELECT p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
+                          c.scope_type, c.scope_id,
+                          c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
+                   FROM pending_launches p
+                   INNER JOIN challenges c ON c.challenge_id = p.challenge_id
+                   WHERE p.user_id = ? AND p.channel_id = ?
+                     AND p.consumed = 0 AND p.expires_at > ?`
+                )
+                .bind(String(user.id), channel_id, now)
+                .first()
+            : Promise.resolve(null);
 
+          let [guild_member, session_token, pending] = await Promise.all([
+            member_promise,
+            jwt_promise,
+            pending_promise,
+          ]);
+
+          if (guild_member) {
+            out.guild_member = guild_member;
+          }
+          out.session_token = session_token;
+
+          if (env.TIME_TRIALS_DB) {
+            let consume_promise = null;
             if (pending && pending.scope_type === scope_type && pending.scope_id === scope_id) {
-              await env.TIME_TRIALS_DB
+              consume_promise = env.TIME_TRIALS_DB
                 .prepare(
                   `UPDATE pending_launches SET consumed = 1
                    WHERE user_id = ? AND channel_id = ?`
@@ -202,41 +321,37 @@ export async function handleTokenExchange({request, env, fetch_impl = fetch, now
                 .bind(String(user.id), channel_id)
                 .run();
 
-              let is_daily = pending.challenge_type === "daily" && Boolean(pending.day_key);
-              let expired = false;
-              let daily_meta = {};
-              if (is_daily) {
-                let {expires_at_ms} = get_daily_window_ms(pending.day_key);
-                if (now >= expires_at_ms) {
-                  expired = true;
-                }
-                else {
-                  let kart_rule_type = pending.kart_rule_type || "any";
-                  let kart_rule_value = pending.kart_rule_value || null;
-                  daily_meta = {
-                    is_daily: true,
-                    daily_number: get_daily_number(pending.day_key),
-                    day_key: pending.day_key,
-                    expires_at_ms,
-                    kart_rule_type,
-                    kart_rule_value,
-                    kart_rule_label: format_kart_rule_label(kart_rule_type, kart_rule_value),
-                  };
-                }
+              let formatted = format_pending_time_trial(pending, now);
+              if (formatted) {
+                out.pending_time_trial = formatted;
               }
+            }
 
-              if (!expired) {
-                let track_info = get_track(pending.track);
-                out.pending_time_trial = {
-                  challenge_id: pending.challenge_id,
-                  track: pending.track,
-                  track_name: track_info ? track_info.name : pending.track,
-                  difficulty: Number(pending.difficulty),
-                  laps: Number(pending.laps),
-                  reverse: Boolean(pending.reverse),
-                  ...daily_meta,
-                };
-              }
+            let profile_writes = (async () => {
+              await upsert_user(env.TIME_TRIALS_DB, {
+                user_id: String(user.id),
+                username: String(user.username || "Player"),
+                display_name,
+                avatar: user.avatar ? String(user.avatar) : null,
+              }, now);
+              await ensure_scope_member(env.TIME_TRIALS_DB, {
+                scope_type,
+                scope_id,
+                user_id: String(user.id),
+                guild_nick: guild_member ? guild_member.guild_nick : null,
+                guild_avatar: guild_member ? guild_member.guild_avatar : null,
+                update_guild_profile: Boolean(guild_member),
+              }, now);
+            })().catch(() => {});
+
+            if (consume_promise) {
+              await consume_promise;
+            }
+            if (ctx && typeof ctx.waitUntil === "function") {
+              ctx.waitUntil(profile_writes);
+            }
+            else {
+              await profile_writes;
             }
           }
         }

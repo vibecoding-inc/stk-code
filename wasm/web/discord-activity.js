@@ -5,6 +5,7 @@ export async function init_discord_activity({
   fetch_impl,
   logger,
   global_scope,
+  on_token_result = null,
 }) {
   try {
     if (!new URLSearchParams(search).has("frame_id")) {
@@ -19,17 +20,27 @@ export async function init_discord_activity({
     await discord_sdk.ready();
     global_scope.discordSdk = discord_sdk;
 
+    // Start hardware acceleration prompt synchronously (preserving command
+    // order after ready) without blocking OAuth authorize().
+    let hw_accel_promise = null;
     if (
       discord_sdk.commands &&
       typeof discord_sdk.commands.encourageHardwareAcceleration === "function"
     ) {
       try {
-        let result = await discord_sdk.commands.encourageHardwareAcceleration();
-        let enabled = Boolean(result && result.enabled);
-        global_scope.discordHardwareAccelerationEnabled = enabled;
-        logger.log(
-          `Discord Hardware Acceleration is ${enabled ? "enabled" : "disabled"}.`
-        );
+        hw_accel_promise = Promise.resolve(
+          discord_sdk.commands.encourageHardwareAcceleration()
+        )
+          .then((result) => {
+            let enabled = Boolean(result && result.enabled);
+            global_scope.discordHardwareAccelerationEnabled = enabled;
+            logger.log(
+              `Discord Hardware Acceleration is ${enabled ? "enabled" : "disabled"}.`
+            );
+          })
+          .catch((err) => {
+            logger.warn("Discord encourageHardwareAcceleration failed.", err);
+          });
       }
       catch (err) {
         logger.warn("Discord encourageHardwareAcceleration failed.", err);
@@ -58,14 +69,23 @@ export async function init_discord_activity({
       throw new Error(result.error || "Discord token exchange failed.");
     }
 
-    let auth = await discord_sdk.commands.authenticate({access_token: result.access_token});
     global_scope.discordSdk = discord_sdk;
-    global_scope.discordAuth = auth;
     global_scope.discordAccessToken = result.access_token;
     global_scope.discordSessionToken = result.session_token || null;
     global_scope.discordGuildMember = result.guild_member || null;
     global_scope.stkPendingTimeTrial = result.pending_time_trial || null;
     global_scope.stkPublicOrigin = result.public_origin || null;
+
+    if (typeof on_token_result === "function") {
+      try {
+        on_token_result(result);
+      }
+      catch {}
+    }
+
+    let auth_promise = discord_sdk.commands.authenticate({access_token: result.access_token});
+    let [auth] = await Promise.all([auth_promise, hw_accel_promise]);
+    global_scope.discordAuth = auth;
     logger.log(`Discord login succeeded for ${auth.user.username}.`);
     return auth;
   }

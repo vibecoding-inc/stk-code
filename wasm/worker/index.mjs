@@ -4,7 +4,7 @@
 // to a static file are served directly and never reach this Worker; only
 // dynamic /api/* routes are handled below.
 
-import { handleTokenExchange } from "./token.mjs";
+import { handleLaunchPreview, handleTokenExchange } from "./token.mjs";
 import { handleTelemetry } from "./telemetry.mjs";
 import { handleShareAttachment } from "./share-attachment.mjs";
 import { handleInteractions } from "./interactions.mjs";
@@ -16,11 +16,15 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/api/launch-preview") {
+      return handleLaunchPreview({request, env});
+    }
+
     if (url.pathname === "/api/token") {
       if (request.method !== "POST") {
         return new Response("Method Not Allowed", {status: 405});
       }
-      return handleTokenExchange({request, env});
+      return handleTokenExchange({request, env, ctx});
     }
 
     if (url.pathname === "/api/interactions") {

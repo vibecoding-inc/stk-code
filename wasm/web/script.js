@@ -149,7 +149,9 @@ let saved_toast_timer = null;
 let active_desktop_layout = "arrows"; // "wasd" | "arrows"
 let active_mobile_steer = "wheel";    // "wheel" | "gyro"
 let lobby_participants = [];
-let launch_context = null; // {connect_to_lobby, time_trial}
+let preview_time_trial = null; // early read-only preview from /api/launch-preview
+let preview_resolved = false;
+let launch_context = null; // authoritative {connect_to_lobby, time_trial} after /api/token
 let preconnect_promise = null;
 let load_abort_controller = null;
 let load_generation = 0;
@@ -401,13 +403,15 @@ function render_quality_chip() {
 }
 
 function render_context_pill() {
-  if (!discord_context_resolved || discord_unavailable) {
+  if ((!discord_context_resolved && !preview_resolved) || discord_unavailable) {
     if (context_pill) context_pill.hidden = true;
     return;
   }
   if (context_pill) context_pill.hidden = false;
 
-  let pending_tt = launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null);
+  let pending_tt = discord_context_resolved
+    ? (launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null))
+    : preview_time_trial;
   let desc = describe_launch_mode(pending_tt);
 
   if (context_tag) {
@@ -1325,7 +1329,7 @@ async function load_config() {
   set_config(await response.json());
 }
 
-async function init_discord() {
+async function init_discord(on_token_result = null) {
   await init_discord_activity({
     config,
     search: window.location.search,
@@ -1333,6 +1337,7 @@ async function init_discord() {
     fetch_impl: fetch,
     logger: console,
     global_scope: globalThis,
+    on_token_result,
   });
 }
 
@@ -1368,7 +1373,9 @@ function start_preconnect_if_needed() {
 }
 
 function get_early_loading_label() {
-  let pending_tt = launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null);
+  let pending_tt = discord_context_resolved
+    ? (launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null))
+    : preview_time_trial;
   let desc = describe_launch_mode(pending_tt);
   if (desc.kind === "daily") return i18n.t("statusDaily");
   if (desc.kind === "timetrial") return i18n.t("statusTT");
@@ -1774,6 +1781,38 @@ async function preview_lobby_participants_early() {
   catch {}
 }
 
+async function fetch_launch_preview_early() {
+  try {
+    let params = new URLSearchParams(window.location.search || "");
+    if (!params.has("frame_id")) return;
+    let channel_id = params.get("channel_id") || "";
+    let instance_id = params.get("instance_id") || "";
+    if (!channel_id) return;
+
+    let q = new URLSearchParams({channel_id});
+    if (instance_id) q.set("instance_id", instance_id);
+    let resp = await fetch(`/api/launch-preview?${q.toString()}`, {cache: "no-store"});
+    if (!resp.ok) return;
+    let data = await resp.json();
+    if (discord_context_resolved) return;
+
+    preview_time_trial = (data && data.pending_time_trial) || null;
+    preview_resolved = true;
+    render_context_pill();
+    if (!wasm_runtime_ready && !is_paused_for_quality) {
+      set_loading_state({text: get_early_loading_label(), indeterminate: true});
+    }
+    if (preview_time_trial && manifest_promise && typeof manifest_promise.then === "function") {
+      manifest_promise.then((manifest) => apply_track_backdrop(preview_time_trial, manifest)).catch(() => {});
+    }
+    log_lifecycle("launch_preview_resolved", {
+      has_pending_tt: Boolean(preview_time_trial),
+      is_daily: Boolean(preview_time_trial && preview_time_trial.is_daily),
+    });
+  }
+  catch {}
+}
+
 async function run_early_discord_boot() {
   set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
 
@@ -1790,8 +1829,9 @@ async function run_early_discord_boot() {
       }
     },
   });
-  // Fetch presence manifest & data version in parallel with config + Discord auth.
+  // Fire manifest, launch preview, data version, and config all at t = 0ms.
   manifest_promise = globalThis.stkDiscordPresence.loadManifest();
+  fetch_launch_preview_early();
   let version_promise = get_data_version().catch(() => data_version);
 
   try {
@@ -1814,7 +1854,23 @@ async function run_early_discord_boot() {
     catch {}
   });
 
-  await init_discord();
+  await init_discord((token_result) => {
+    // Update the UI immediately as soon as /api/token returns, before waiting
+    // on discordSdk.commands.authenticate().
+    if (token_result && token_result.pending_time_trial) {
+      preview_time_trial = token_result.pending_time_trial;
+      preview_resolved = true;
+      render_context_pill();
+      if (!wasm_runtime_ready && !is_paused_for_quality) {
+        set_loading_state({text: get_early_loading_label(), indeterminate: true});
+      }
+      if (manifest_promise && typeof manifest_promise.then === "function") {
+        manifest_promise
+          .then((manifest) => apply_track_backdrop(token_result.pending_time_trial, manifest))
+          .catch(() => {});
+      }
+    }
+  });
   discord_context_resolved = true;
 
   if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
@@ -2139,9 +2195,39 @@ render_all_ui();
 init_telemetry_collector();
 emit_environment_diagnostics();
 
-// Start Discord auth, presence manifest, track backdrop, and lobby server
-// preconnect immediately in parallel with supertuxkart.wasm download/compile.
+function load_emscripten_runtime() {
+  let script = document.createElement("script");
+  script.src = "/game/supertuxkart.js";
+  script.async = true;
+  script.onload = () => {
+    if (typeof globalThis.run === "function") {
+      let real_run = globalThis.run;
+      globalThis.run = (args) => {
+        if (globalThis.ready) {
+          real_run(args);
+        }
+        globalThis.ready = true;
+      };
+    }
+  };
+  script.onerror = () => {
+    if (telemetry) {
+      telemetry.record({
+        level: "error",
+        source: "error",
+        message: "Failed to load /game/supertuxkart.js",
+      });
+      telemetry.flush();
+    }
+    show_error_banner(i18n.t("statusFailed"), {can_retry: false});
+  };
+  document.head.appendChild(script);
+}
+
+// Start /api/launch-preview, presence manifest, config, and Discord auth FIRST
+// so they enter the network queue ahead of supertuxkart.js / supertuxkart.wasm.
 early_boot_promise = run_early_discord_boot();
+load_emscripten_runtime();
 
 let runtime_ready_watchdog = setTimeout(() => {
   if (!globalThis.ready && telemetry) {
