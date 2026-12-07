@@ -366,6 +366,11 @@ void World::init()
                     preload_done: Boolean($14),
                 });
             }
+            if (globalThis.stkRaceTransition &&
+                typeof globalThis.stkRaceTransition.hide === "function")
+            {
+                globalThis.stkRaceTransition.hide();
+            }
         },
         track_ident.c_str(),
         total_load_ms,

@@ -73,6 +73,8 @@ let overlays_applied_quality = null;
 // DOM references
 let info_container = document.getElementById("info_container");
 let stk_backdrop = document.getElementById("stk_backdrop");
+let race_transition = document.getElementById("race_transition");
+let race_transition_backdrop = document.getElementById("race_transition_backdrop");
 let context_pill = document.getElementById("context_pill");
 let context_tag = document.getElementById("context_tag");
 let context_avatars = document.getElementById("context_avatars");
@@ -729,10 +731,86 @@ function apply_track_backdrop(pending_tt, manifest) {
   if (url === DEFAULT_BACKDROP_URL) return;
   let probe = new Image();
   probe.onload = () => {
-    stk_backdrop.style.backgroundImage = `url("${url}")`;
+    let css_bg = `url("${url}")`;
+    stk_backdrop.style.backgroundImage = css_bg;
+    if (race_transition_backdrop) {
+      race_transition_backdrop.style.backgroundImage = css_bg;
+    }
   };
   probe.src = url;
 }
+
+const race_transition_controller = (() => {
+  let hide_timer = null;
+  let safety_timer = null;
+  let hide_raf = null;
+  let active = false;
+
+  function clear_timers() {
+    if (hide_timer !== null) {
+      clearTimeout(hide_timer);
+      hide_timer = null;
+    }
+    if (safety_timer !== null) {
+      clearTimeout(safety_timer);
+      safety_timer = null;
+    }
+    if (hide_raf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(hide_raf);
+      hide_raf = null;
+    }
+  }
+
+  function show() {
+    if (!race_transition) return;
+    clear_timers();
+    if (race_transition_backdrop && stk_backdrop && stk_backdrop.style.backgroundImage) {
+      race_transition_backdrop.style.backgroundImage = stk_backdrop.style.backgroundImage;
+    }
+    active = true;
+    race_transition.classList.remove("is-fading-out");
+    race_transition.hidden = false;
+    // Force layout so the opacity transition starts cleanly from 0 -> 1.
+    void race_transition.offsetWidth;
+    race_transition.classList.add("is-visible");
+    safety_timer = setTimeout(() => {
+      safety_timer = null;
+      hide();
+    }, 12_000);
+  }
+
+  function begin_fade_out() {
+    if (!race_transition) return;
+    active = false;
+    race_transition.classList.remove("is-visible");
+    race_transition.classList.add("is-fading-out");
+    hide_timer = setTimeout(() => {
+      hide_timer = null;
+      race_transition.hidden = true;
+      race_transition.classList.remove("is-fading-out");
+    }, 240);
+  }
+
+  function hide() {
+    if (!race_transition || (!active && race_transition.hidden)) return;
+    clear_timers();
+    // Wait one animation frame so the first 3D race frame paints underneath
+    // before fading out the blurred track backdrop.
+    if (typeof requestAnimationFrame === "function") {
+      hide_raf = requestAnimationFrame(() => {
+        hide_raf = null;
+        begin_fade_out();
+      });
+    }
+    else {
+      begin_fade_out();
+    }
+  }
+
+  return { show, hide };
+})();
+
+globalThis.stkRaceTransition = race_transition_controller;
 
 function handle_set_keyboard_layout(layout_name) {
   let next = layout_name === "wasd" ? "wasd" : "arrows";

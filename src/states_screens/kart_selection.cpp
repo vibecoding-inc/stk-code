@@ -57,6 +57,10 @@
 #include <ge_vulkan_driver.hpp>
 #endif
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 using namespace GUIEngine;
 using irr::core::stringw;
 
@@ -1509,10 +1513,15 @@ void KartSelectionScreen::allPlayersDone()
         if (m_pending_tt_launch_frames == 0)
         {
             m_pending_tt_launch_frames = 2;
-            if (LabelWidget* title = getWidget<LabelWidget>("title"))
-            {
-                title->setText(_("Loading..."), false);
-            }
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+            EM_ASM({
+                if (globalThis.stkRaceTransition &&
+                    typeof globalThis.stkRaceTransition.show === "function")
+                {
+                    globalThis.stkRaceTransition.show();
+                }
+            });
+#endif
         }
     }
     else if (m_from_overworld || m_go_to_overworld_next)

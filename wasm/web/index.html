@@ -150,6 +150,26 @@
         pointer-events: none;
       }
 
+      #race_transition {
+        position: fixed;
+        inset: 0;
+        z-index: 3;
+        overflow: hidden;
+        opacity: 0;
+        pointer-events: auto;
+        transition: opacity 0.14s ease-out;
+      }
+
+      #race_transition.is-visible {
+        opacity: 1;
+      }
+
+      #race_transition.is-fading-out {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.22s ease-out;
+      }
+
       .stk-backdrop {
         position: absolute;
         inset: -18px;
@@ -1268,6 +1288,11 @@
 
   <body>
     <canvas id="canvas"></canvas>
+
+    <div id="race_transition" aria-hidden="true" hidden>
+      <div class="stk-backdrop" id="race_transition_backdrop"></div>
+      <div class="stk-backdrop-scrim"></div>
+    </div>
 
     <div id="info_container">
       <div class="stk-backdrop" id="stk_backdrop"></div>
