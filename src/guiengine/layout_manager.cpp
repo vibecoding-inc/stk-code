@@ -322,18 +322,23 @@ void LayoutManager::applyCoords(Widget* self, AbstractTopLevelContainer* topLeve
         //parent_w = frame_size.Width;
         //parent_h = frame_size.Height;
         parent_w = topLevelContainer->getWidth();
+        parent_h = topLevelContainer->getHeight();
         int left_padding = irr_driver->getDevice()->getLeftPadding();
         int right_padding = irr_driver->getDevice()->getRightPadding();
+        int top_padding = irr_driver->getDevice()->getTopPadding();
+        int bottom_padding = irr_driver->getDevice()->getBottomPadding();
         if (!topLevelContainer->enableScreenPadding())
-            left_padding = right_padding = 0;
-        int total_padding = left_padding + right_padding;
-        if (parent_w - total_padding > 0)
-            parent_w -= total_padding;
-        parent_h = topLevelContainer->getHeight();
-        parent_x = 0;
-        if (left_padding > 0)
-            parent_x = left_padding;
-        parent_y = 0;
+            left_padding = right_padding = top_padding = bottom_padding = 0;
+
+        int total_h_padding = left_padding + right_padding;
+        if ((int)parent_w - total_h_padding > 0)
+            parent_w -= total_h_padding;
+        int total_v_padding = top_padding + bottom_padding;
+        if ((int)parent_h - total_v_padding > 0)
+            parent_h -= total_v_padding;
+
+        parent_x = left_padding > 0 ? left_padding : 0;
+        parent_y = top_padding > 0 ? top_padding : 0;
     }
     else
     {

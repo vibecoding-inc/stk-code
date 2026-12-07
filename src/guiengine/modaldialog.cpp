@@ -127,11 +127,32 @@ void ModalDialog::setArea()
 
     int left_padding = irr_driver->getDevice()->getLeftPadding();
     int right_padding = irr_driver->getDevice()->getRightPadding();
-    int total_padding = left_padding + right_padding;
-    int w = (int)(frame_size.Width* m_percent_width);
-    if (w > total_padding)
-        w -= total_padding;
-    const int h = (int)(frame_size.Height* m_percent_height);
+    int top_padding = irr_driver->getDevice()->getTopPadding();
+    int bottom_padding = irr_driver->getDevice()->getBottomPadding();
+    if (left_padding < 0) left_padding = 0;
+    if (right_padding < 0) right_padding = 0;
+    if (top_padding < 0) top_padding = 0;
+    if (bottom_padding < 0) bottom_padding = 0;
+
+    int safe_w = (int)frame_size.Width - left_padding - right_padding;
+    int safe_h = (int)frame_size.Height - top_padding - bottom_padding;
+    if (safe_w <= 0)
+    {
+        safe_w = (int)frame_size.Width;
+        left_padding = 0;
+    }
+    if (safe_h <= 0)
+    {
+        safe_h = (int)frame_size.Height;
+        top_padding = 0;
+    }
+
+    int w = (int)(safe_w * m_percent_width);
+    int h = (int)(safe_h * m_percent_height);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > safe_w) w = safe_w;
+    if (h > safe_h) h = safe_h;
 
     assert(frame_size.Width > 0);
     assert(frame_size.Height > 0);
@@ -146,14 +167,15 @@ void ModalDialog::setArea()
 
     if (m_dialog_location == MODAL_DIALOG_LOCATION_CENTER)
     {
-        m_area = core::rect<s32>(core::position2d<s32>(frame_size.Width/2 - w/2,
-                                                       frame_size.Height/2 - h/2),
+        m_area = core::rect<s32>(core::position2d<s32>(left_padding + (safe_w - w)/2,
+                                                       top_padding + (safe_h - h)/2),
                                  core::dimension2d<s32>(w, h));
     }
     else if (m_dialog_location == MODAL_DIALOG_LOCATION_BOTTOM)
     {
-        m_area = core::rect<s32>(core::position2d<s32>(frame_size.Width/2 - w/2,
-                                                       frame_size.Height - h - 15),
+        int bottom_margin = (safe_h - h >= 15) ? 15 : 0;
+        m_area = core::rect<s32>(core::position2d<s32>(left_padding + (safe_w - w)/2,
+                                                       top_padding + safe_h - h - bottom_margin),
                                  core::dimension2d<s32>(w, h));
     }
     else

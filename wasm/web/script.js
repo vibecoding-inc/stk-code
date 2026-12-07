@@ -694,6 +694,9 @@ async function main() {
   catch {}
   set_loading_state({text: "Connecting...", indeterminate: true, spinning: true});
   await init_discord();
+  if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
+    globalThis.stkViewport.markDirty();
+  }
   // Attach the Discord user id when the Activity login succeeded.
   try {
     let auth = globalThis.discordAuth;

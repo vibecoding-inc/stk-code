@@ -86,10 +86,10 @@
         --stk-blue-dark: #1864ab;
         --stk-text: #f8fbff;
         --stk-muted: #b8d0f0;
-        --sait: var(--discord-safe-area-inset-top, env(safe-area-inset-top, 0px));
-        --saib: var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
-        --sail: var(--discord-safe-area-inset-left, env(safe-area-inset-left, 0px));
-        --sair: var(--discord-safe-area-inset-right, env(safe-area-inset-right, 0px));
+        --sait: max(var(--discord-safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+        --saib: max(var(--discord-safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+        --sail: max(var(--discord-safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+        --sair: max(var(--discord-safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
       }
       * {
         font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;

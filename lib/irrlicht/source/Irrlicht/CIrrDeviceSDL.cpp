@@ -1203,14 +1203,25 @@ bool CIrrDeviceSDL::run()
 			return globalThis.stkViewport.consumeIfDirty(HEAP32, $0 >> 2) | 0;
 		}, vp))
 		{
+			bool padding_changed =
+				TopPadding != (f32)vp[2] ||
+				BottomPadding != (f32)vp[3] ||
+				LeftPadding != (f32)vp[4] ||
+				RightPadding != (f32)vp[5];
 			TopPadding = (f32)vp[2];
 			BottomPadding = (f32)vp[3];
 			LeftPadding = (f32)vp[4];
 			RightPadding = (f32)vp[5];
 			if (vp[0] >= 320 && vp[1] >= 200)
 			{
+				u32 prev_w = Width;
+				u32 prev_h = Height;
 				SDL_SetWindowSize(Window, vp[0], vp[1]);
 				handleNewSize((u32)vp[0], (u32)vp[1]);
+				if (padding_changed && Width == prev_w && Height == prev_h && VideoDriver)
+				{
+					VideoDriver->OnResize(core::dimension2d<u32>(Width, Height));
+				}
 			}
 		}
 	}

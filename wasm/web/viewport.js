@@ -8,8 +8,11 @@
 // Safe-area insets are scaled by the same effective DPR into drawable pixels
 // for Irrlicht's Top/Bottom/Left/RightPadding.
 
-const MAX_HORIZONTAL_PADDING_FRACTION = 0.05;
-const MAX_VERTICAL_PADDING_FRACTION = 0.04;
+// Upper-bound sanity caps on safe-area insets (fraction of CSS viewport) so
+// real Discord mobile top/bottom bars and landscape camera notches pass through
+// unclamped while broken WebView values cannot collapse the UI to zero.
+const MAX_HORIZONTAL_PADDING_FRACTION = 0.12;
+const MAX_VERTICAL_PADDING_FRACTION = 0.18;
 export const DEFAULT_MAX_DPR = 1.5;
 
 function parse_px(value) {
@@ -144,6 +147,10 @@ export function create_viewport_tracker({
     return 1;
   }
 
+  function markDirty() {
+    dirty = true;
+  }
+
   let on_resize = () => {
     dirty = true;
   };
@@ -151,6 +158,9 @@ export function create_viewport_tracker({
     if (typeof scope.addEventListener === "function") {
       scope.addEventListener("resize", on_resize);
       scope.addEventListener("orientationchange", on_resize);
+    }
+    if (scope.visualViewport && typeof scope.visualViewport.addEventListener === "function") {
+      scope.visualViewport.addEventListener("resize", on_resize);
     }
   }
   catch {}
@@ -160,6 +170,9 @@ export function create_viewport_tracker({
       if (typeof scope.removeEventListener === "function") {
         scope.removeEventListener("resize", on_resize);
         scope.removeEventListener("orientationchange", on_resize);
+      }
+      if (scope.visualViewport && typeof scope.visualViewport.removeEventListener === "function") {
+        scope.visualViewport.removeEventListener("resize", on_resize);
       }
       if (probe_el && probe_el.parentNode) {
         probe_el.parentNode.removeChild(probe_el);
@@ -173,6 +186,7 @@ export function create_viewport_tracker({
     getMetrics,
     writeMetrics,
     consumeIfDirty,
+    markDirty,
     dispose,
   };
 }

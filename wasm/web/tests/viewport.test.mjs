@@ -7,13 +7,15 @@ import {
   create_viewport_tracker,
 } from "../viewport.js";
 
-test("compute_viewport_metrics caps DPR and scales render size and safe-area padding", () => {
+test("compute_viewport_metrics caps DPR and preserves realistic mobile safe-area insets", () => {
   // Pixel 9 Discord mobile Activity landscape: 923x411 @ dpr 2.625 -> capped at 1.5x
+  // Realistic Discord top overlay (48px), bottom home bar (24px), and side notch (56px)
+  // should pass through unclamped (scaled by effective_dpr).
   let m = compute_viewport_metrics({
     css_width: 923,
     css_height: 411,
     dpr: 2.625,
-    raw_insets: {top: 24, bottom: 24, left: 48, right: 48},
+    raw_insets: {top: 48, bottom: 24, left: 56, right: 56},
   });
 
   assert.equal(m.css_width, 923);
@@ -23,11 +25,20 @@ test("compute_viewport_metrics caps DPR and scales render size and safe-area pad
   assert.equal(m.render_width, Math.round(923 * DEFAULT_MAX_DPR));
   assert.equal(m.render_height, Math.round(411 * DEFAULT_MAX_DPR));
 
-  // Safe area padding capped at 5% horizontal / 4% vertical CSS pixels, then scaled by effective_dpr.
-  assert.equal(m.pad_left, Math.round(Math.round(923 * 0.05) * DEFAULT_MAX_DPR));
-  assert.equal(m.pad_right, Math.round(Math.round(923 * 0.05) * DEFAULT_MAX_DPR));
-  assert.equal(m.pad_top, Math.round(Math.round(411 * 0.04) * DEFAULT_MAX_DPR));
-  assert.equal(m.pad_bottom, Math.round(Math.round(411 * 0.04) * DEFAULT_MAX_DPR));
+  assert.equal(m.pad_top, Math.round(48 * DEFAULT_MAX_DPR));
+  assert.equal(m.pad_bottom, Math.round(24 * DEFAULT_MAX_DPR));
+  assert.equal(m.pad_left, Math.round(56 * DEFAULT_MAX_DPR));
+  assert.equal(m.pad_right, Math.round(56 * DEFAULT_MAX_DPR));
+
+  // Extreme / broken insets are still sanity-capped at 12% horizontal / 18% vertical.
+  let extreme = compute_viewport_metrics({
+    css_width: 923,
+    css_height: 411,
+    dpr: 2.625,
+    raw_insets: {top: 200, bottom: 200, left: 300, right: 300},
+  });
+  assert.equal(extreme.pad_left, Math.round(Math.round(923 * 0.12) * DEFAULT_MAX_DPR));
+  assert.equal(extreme.pad_top, Math.round(Math.round(411 * 0.18) * DEFAULT_MAX_DPR));
 });
 
 test("compute_viewport_metrics keeps 1x desktop 1:1 and caps 2x Retina at max_dpr", () => {
