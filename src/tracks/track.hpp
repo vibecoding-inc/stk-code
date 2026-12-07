@@ -409,6 +409,20 @@ private:
     /** The number of laps that is predefined in a track info dialog. */
     int m_actual_number_of_laps;
 
+public:
+    struct LoadTimings
+    {
+        int materials_ms = 0;
+        int graph_ms = 0;
+        int main_mesh_ms = 0;
+        int physics_bvh_ms = 0;
+        int objects_ms = 0;
+        int sky_ms = 0;
+    };
+
+private:
+    LoadTimings m_last_load_timings;
+
     void loadTrackInfo();
     void loadDriveGraph(unsigned int mode_id, const bool reverse);
     void loadArenaGraph(const XMLNode &node);
@@ -589,6 +603,12 @@ public:
     std::string        getTrackFile(const std::string &s) const
                                 { return m_root+"/"+s; }
     // ------------------------------------------------------------------------
+    const std::string& getRoot() const { return m_root; }
+    // ------------------------------------------------------------------------
+    void               setCacheTrack(bool cache) { m_cache_track = cache; }
+    // ------------------------------------------------------------------------
+    void               preloadSharedMaterials();
+    // ------------------------------------------------------------------------
     /** Returns the number of modes available for this track. */
     unsigned int       getNumberOfModes() const { return (unsigned int) m_all_modes.size();  }
     // ------------------------------------------------------------------------
@@ -750,6 +770,8 @@ public:
     // ------------------------------------------------------------------------
     bool isOnGround(const Vec3& xyz, const Vec3& down, Vec3* hit_point,
                     Vec3* normal, bool print_warning = true);
+    // ------------------------------------------------------------------------
+    const LoadTimings& getLastLoadTimings() const { return m_last_load_timings; }
     // ------------------------------------------------------------------------
     MusicInformation* getTrackMusic() const
     {

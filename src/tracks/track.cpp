@@ -95,6 +95,7 @@
 #include <SMeshBuffer.h>
 
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <sstream>
@@ -1522,6 +1523,7 @@ bool Track::loadMainTrack(const XMLNode &root)
     }   // for i
 
     // This will (at this stage) only convert the main track model.
+    const auto phys_start = std::chrono::steady_clock::now();
     for(unsigned int i=0; i<m_all_nodes.size(); i++)
     {
         main_loop->renderGUI(4350, i, m_all_nodes.size());
@@ -1541,6 +1543,9 @@ bool Track::loadMainTrack(const XMLNode &root)
     }
 
     m_gfx_effect_mesh->createCollisionShape();
+    m_last_load_timings.physics_bvh_ms +=
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - phys_start).count();
     scene_node->setMaterialFlag(video::EMF_LIGHTING, true);
     scene_node->setMaterialFlag(video::EMF_GOURAUD_SHADING, true);
     main_loop->renderGUI(4500);
@@ -1832,9 +1837,32 @@ static void recursiveUpdatePhysics(std::vector<TrackObject*>& tos)
  *  \param mode_id Which of the modes of a track to use. This determines which
  *         scene, quad, and graph file to load.
  */
+//-----------------------------------------------------------------------------
+void Track::preloadSharedMaterials()
+{
+    m_cache_track = true;
+    if (m_materials_loaded)
+        return;
+
+    std::string unique_id = StringUtils::insertValues("tracks/%s", m_ident.c_str());
+    file_manager->pushTextureSearchPath(m_root, unique_id);
+    try
+    {
+        material_manager->addSharedMaterial(m_root + "materials.xml");
+        m_materials_loaded = true;
+    }
+    catch (std::exception& e)
+    {
+        (void)e;
+    }
+    file_manager->popTextureSearchPath();
+}   // preloadSharedMaterials
+
+//-----------------------------------------------------------------------------
 void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
 {
     assert(m_current_track[PT_MAIN].load() == NULL);
+    m_last_load_timings = LoadTimings();
 
     // Use m_filename to also get the path, not only the identifier
     STKTexManager::getInstance()
@@ -1885,6 +1913,7 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
     file_manager->pushModelSearchPath(m_root);
     main_loop->renderGUI(3100);
 
+    const auto materials_start = std::chrono::steady_clock::now();
 #ifndef SERVER_ONLY
     if (CVS->isGLSL())
     {
@@ -1918,6 +1947,9 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
     // for two goal line to be drawn them in minimap
     std::string path = m_root + m_all_modes[mode_id].m_scene;
     XMLNode *root    = file_manager->createXMLTree(path);
+    m_last_load_timings.materials_ms =
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - materials_start).count();
 
     // Make sure that we have a track (which is used for raycasts to
     // place other objects).
@@ -1955,10 +1987,14 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
     }
     main_loop->renderGUI(3320);
 
+    const auto graph_start = std::chrono::steady_clock::now();
     if (!m_is_arena && !m_is_soccer && !m_is_cutscene) 
         loadDriveGraph(mode_id, reverse_track);
     else if ((m_is_arena || m_is_soccer) && !m_is_cutscene && m_has_navmesh)
         loadArenaGraph(*root);
+    m_last_load_timings.graph_ms =
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - graph_start).count();
     main_loop->renderGUI(3340);
 
     if (NetworkConfig::get()->isNetworking())
@@ -2063,11 +2099,19 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
         node->get("xyz", &m_godrays_position);
     }
 
+    const auto main_track_start = std::chrono::steady_clock::now();
+    const int phys_before_main = m_last_load_timings.physics_bvh_ms;
     loadMainTrack(*root);
+    const int main_total_ms =
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - main_track_start).count();
+    const int main_phys_ms = m_last_load_timings.physics_bvh_ms - phys_before_main;
+    m_last_load_timings.main_mesh_ms = std::max(0, main_total_ms - main_phys_ms);
     main_loop->renderGUI(4700);
 
     unsigned int main_track_count = (unsigned int)m_all_nodes.size();
 
+    const auto objects_start = std::chrono::steady_clock::now();
     ModelDefinitionLoader model_def_loader(this);
     main_loop->renderGUI(4800);
 
@@ -2128,8 +2172,12 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
     }
 
     model_def_loader.cleanLibraryNodesAfterLoad();
+    m_last_load_timings.objects_ms =
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - objects_start).count();
     main_loop->renderGUI(5100);
 
+    const auto sky_start = std::chrono::steady_clock::now();
     Scripting::ScriptEngine::getInstance()->compileLoadedScripts();
     main_loop->renderGUI(5200);
 
@@ -2224,8 +2272,12 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
         m_sun->grab();
     }
 #endif
+    m_last_load_timings.sky_ms =
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - sky_start).count();
     main_loop->renderGUI(5500);
 
+    const auto phys_model_start = std::chrono::steady_clock::now();
     // Join all static physics only object to main track if possible
     // Take the visibility condition by scripting into account
     std::vector<TrackObject*> objs_removing;
@@ -2258,6 +2310,9 @@ void Track::loadTrackModel(bool reverse_track, unsigned int mode_id)
         std::swap(m_gfx_effect_mesh, gfx_effect_mesh);
     }
     createPhysicsModel(main_track_count, false/*for_height_map*/);
+    m_last_load_timings.physics_bvh_ms +=
+        (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - phys_model_start).count();
 
     main_loop->renderGUI(5600);
 

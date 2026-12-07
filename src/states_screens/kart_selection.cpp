@@ -248,6 +248,7 @@ KartSelectionScreen::KartSelectionScreen(const char* filename) : Screen(filename
     m_multiplayer_message  = NULL;
     m_from_overworld       = false;
     m_go_to_overworld_next = false;
+    m_pending_tt_launch_frames = 0;
 }   // KartSelectionScreen
 
 // ============================================================================
@@ -386,8 +387,11 @@ void KartSelectionScreen::init()
     m_instance_ptr = this;
     Screen::init();
     m_must_delete_on_back = false;
+    m_pending_tt_launch_frames = 0;
 
     WasmTimeTrialBridge* tt_bridge = WasmTimeTrialBridge::get();
+    if (tt_bridge->isChallengeMode())
+        tt_bridge->beginTrackPreload();
     bool has_daily_kart_rule = tt_bridge->hasKartRestriction();
 
     if (LabelWidget* title = getWidget<LabelWidget>("title"))
@@ -575,6 +579,7 @@ void KartSelectionScreen::tearDown()
 
     removeMultiplayerMessage();
 
+    m_pending_tt_launch_frames = 0;
     Screen::tearDown();
     m_kart_widgets.clearAndDeleteAll();
 
@@ -861,6 +866,20 @@ bool KartSelectionScreen::playerQuit(StateManager::ActivePlayer* player)
 
 void KartSelectionScreen::onUpdate(float delta)
 {
+    if (m_pending_tt_launch_frames > 0)
+    {
+        m_pending_tt_launch_frames--;
+        if (m_pending_tt_launch_frames == 0)
+        {
+            WasmTimeTrialBridge::get()->startChallengeRace();
+            return;
+        }
+    }
+    else if (WasmTimeTrialBridge::get()->isChallengeMode())
+    {
+        WasmTimeTrialBridge::get()->stepTrackPreload(6.0);
+    }
+
     // Dispatch the onUpdate event to each kart, so they can perform their
     // animation if any
     const int amount = m_kart_widgets.size();
@@ -889,6 +908,9 @@ void KartSelectionScreen::onUpdate(float delta)
 
 void KartSelectionScreen::playerConfirm(const int player_id)
 {
+    if (m_pending_tt_launch_frames > 0)
+        return;
+
     DynamicRibbonWidget* w = getWidget<DynamicRibbonWidget>("karts");
     assert(w != NULL);
 
@@ -1194,6 +1216,9 @@ void KartSelectionScreen::eventCallback(Widget* widget,
                                         const std::string& name,
                                         const int player_id)
 {
+    if (m_pending_tt_launch_frames > 0)
+        return;
+
     // don't allow changing group after someone confirmed
     if (name == "kartgroups" && !m_game_master_confirmed)
     {
@@ -1481,7 +1506,14 @@ void KartSelectionScreen::allPlayersDone()
     // ---- Go to next screen or return to overworld
     if (WasmTimeTrialBridge::get()->isChallengeMode())
     {
-        WasmTimeTrialBridge::get()->startChallengeRace();
+        if (m_pending_tt_launch_frames == 0)
+        {
+            m_pending_tt_launch_frames = 2;
+            if (LabelWidget* title = getWidget<LabelWidget>("title"))
+            {
+                title->setText(_("Loading..."), false);
+            }
+        }
     }
     else if (m_from_overworld || m_go_to_overworld_next)
     {

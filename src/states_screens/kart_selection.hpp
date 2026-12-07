@@ -78,6 +78,11 @@ protected:
       */
     bool m_game_master_confirmed;
 
+    /** Deferred launch countdown for WASM Time Trial challenges so the
+      * "Loading..." state paints for at least one WebGL frame before
+      * synchronous World::init() runs. */
+    int m_pending_tt_launch_frames;
+
     GUIEngine::PlayerKartWidget* m_removed_widget;
 
     GUIEngine::TextBoxWidget *m_search_box;

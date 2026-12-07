@@ -23,6 +23,12 @@
 #include <string>
 #include <vector>
 
+namespace irr
+{
+    namespace scene { class IMesh; }
+    namespace video { class ITexture; }
+}
+
 /**
  * Native C++ <-> JS bridge for Discord Activity Time Trial challenges.
  *
@@ -74,6 +80,18 @@ private:
         REFRESH_WATCH_BEST,
     };
     PendingRefreshAction     m_pending_refresh_action;
+
+    bool                               m_preload_initialized;
+    bool                               m_preload_done;
+    std::string                        m_preload_track_root;
+    std::string                        m_preload_track_ident;
+    std::vector<std::string>           m_preload_texture_queue;
+    size_t                             m_preload_texture_idx;
+    std::vector<std::string>           m_preload_mesh_queue;
+    size_t                             m_preload_mesh_idx;
+    std::vector<irr::video::ITexture*> m_preloaded_textures;
+    std::vector<irr::scene::IMesh*>    m_preloaded_meshes;
+    double                             m_preload_total_ms;
 
     WasmTimeTrialBridge();
 
@@ -135,6 +153,16 @@ public:
 
     /** Requests updated ghosts from the Worker API and launches Watch Best mode. */
     void refreshGhostsAndWatchBest();
+
+    /** Prepares the texture/mesh preload queue for the active challenge track. */
+    void beginTrackPreload();
+
+    /** Preloads a time-budgeted slice of track textures and meshes per frame. */
+    void stepTrackPreload(double budget_ms = 6.0);
+
+    int getPreloadedTextureCount() const { return (int)m_preloaded_textures.size(); }
+    int getPreloadedMeshCount() const { return (int)m_preloaded_meshes.size(); }
+    bool isTrackPreloadDone() const { return m_preload_done; }
 
     /** Internal callbacks invoked from JS via EMSCRIPTEN_KEEPALIVE entrypoints. */
     void onGhostsReady(uint32_t req_id, int http_status, const std::string& json);

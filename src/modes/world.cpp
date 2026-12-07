@@ -78,6 +78,9 @@
 #include "tracks/check_manager.hpp"
 #include "tracks/track.hpp"
 #include "tracks/track_manager.hpp"
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include "online/wasm_time_trial_bridge.hpp"
+#endif
 #include "tracks/track_object.hpp"
 #include "tracks/track_object_manager.hpp"
 #include "utils/constants.hpp"
@@ -335,6 +338,12 @@ void World::init()
         const std::string track_ident = RaceManager::get()->getTrackName();
         const int total_karts = (int)m_karts.size();
         const int in_mp = NetworkConfig::get()->isNetworking() ? 1 : 0;
+        const Track::LoadTimings lt = track ? track->getLastLoadTimings()
+                                            : Track::LoadTimings();
+        const WasmTimeTrialBridge* tt = WasmTimeTrialBridge::get();
+        const int preload_textures = tt->getPreloadedTextureCount();
+        const int preload_meshes = tt->getPreloadedMeshCount();
+        const int preload_done = tt->isTrackPreloadDone() ? 1 : 0;
         EM_ASM({
             if (globalThis.stkPerfMonitor &&
                 typeof globalThis.stkPerfMonitor.recordTrackLoad === "function")
@@ -346,6 +355,15 @@ void World::init()
                     karts_load_ms: $3,
                     total_karts: $4,
                     in_multiplayer: Boolean($5),
+                    materials_ms: $6,
+                    graph_ms: $7,
+                    main_mesh_ms: $8,
+                    physics_bvh_ms: $9,
+                    objects_ms: $10,
+                    sky_ms: $11,
+                    preload_textures: $12,
+                    preload_meshes: $13,
+                    preload_done: Boolean($14),
                 });
             }
         },
@@ -354,7 +372,16 @@ void World::init()
         perf_model_load_ms,
         perf_karts_load_ms,
         total_karts,
-        in_mp);
+        in_mp,
+        lt.materials_ms,
+        lt.graph_ms,
+        lt.main_mesh_ms,
+        lt.physics_bvh_ms,
+        lt.objects_ms,
+        lt.sky_ms,
+        preload_textures,
+        preload_meshes,
+        preload_done);
     }
 #endif
 }   // init
