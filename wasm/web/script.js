@@ -1,13 +1,13 @@
 import pako from "/vendor/pako.esm.js";
 import { DiscordSDK } from "/vendor/discord-embedded-app-sdk.esm.js";
+import { unpack_gzip_tar_to_fs } from "/asset-unpacker.js";
 import {
-  DEFAULT_CACHE_CHUNK_SIZE,
-  create_chunk_accumulator,
-  create_fs_tar_writer,
-  create_tar_stream_parser,
-  decompress_and_untar_stream,
-  unpack_gzip_tar_to_fs,
-} from "/asset-unpacker.js";
+  fetch_asset_manifest,
+  resolve_asset_plan,
+  estimate_quality_size_mb,
+  check_plan_cached,
+  load_split_assets,
+} from "/asset-loader.js";
 import {
   init_discord_activity,
   detect_mobile_touch,
@@ -56,12 +56,6 @@ import {
   set_saved_quality,
 } from "/launcher-state.js";
 
-const QUALITY_SIZES_MB = {
-  low: 120,
-  mid: 171,
-  high: 249,
-};
-
 let db = null;
 let db_name = "stk_db";
 let store_name = "stk_store";
@@ -71,6 +65,10 @@ let idbfs_mount = null;
 // file, which the asset packer regenerates whenever the bundles change, so the
 // browser's IndexedDB cache is invalidated automatically.
 let data_version = 1;
+let data_version_promise = null;
+let asset_manifest_cache = {};
+let loaded_assets_state = null;
+let overlays_applied_quality = null;
 
 // DOM references
 let info_container = document.getElementById("info_container");
@@ -587,6 +585,7 @@ function render_quality_modal() {
   if (quality_apply_text) quality_apply_text.textContent = i18n.t("applyContinue");
 
   if (!quality_option_list) return;
+  let asset_target = get_active_asset_target();
   quality_option_list.innerHTML = VALID_QUALITIES.map((q) => {
     let is_cached = Boolean(cached_qualities[q]);
     let is_rec = q === recommended_quality;
@@ -596,10 +595,16 @@ function render_quality_modal() {
           ? i18n.t("qualityRecommended")
           : (q === "low" ? i18n.t("qualityFastest") : i18n.t("qualitySharpest")));
     let selected = draft_quality === q;
+    let size_mb = estimate_quality_size_mb({
+      quality: q,
+      manifest: asset_manifest_cache[q] && asset_manifest_cache[q].value ? asset_manifest_cache[q].value : null,
+      target_track: asset_target.target_track,
+      load_all_tracks: asset_target.load_all_tracks,
+    });
     return `
       <button type="button" class="quality-opt ${selected ? "is-selected" : ""}" data-pick-quality="${q}" aria-pressed="${selected}">
         <span class="quality-opt-name">${escape_html(get_quality_display_name(q))}</span>
-        <span class="quality-opt-size">${QUALITY_SIZES_MB[q]} MB</span>
+        <span class="quality-opt-size">${size_mb} MB</span>
         <span class="quality-opt-tag ${is_cached ? "" : "is-muted"}">${escape_html(tag_text)}</span>
       </button>
     `;
@@ -794,6 +799,7 @@ async function emit_environment_diagnostics() {
       selected_quality = recommended;
       draft_quality = recommended;
       render_quality_chip();
+      prefetch_asset_manifest(selected_quality);
     }
 
     if (telemetry) {
@@ -967,233 +973,114 @@ async function write_db(key, data) {
   return await request_async(store.put(data, key));
 }
 
+const idb_cache = {
+  has: check_db,
+  get: read_db,
+  put: write_db,
+};
+
+function get_active_asset_target() {
+  if (launch_context) {
+    if (launch_context.time_trial && launch_context.time_trial.track) {
+      return {target_track: launch_context.time_trial.track, load_all_tracks: false};
+    }
+    return {target_track: null, load_all_tracks: true};
+  }
+  if (preview_time_trial && preview_time_trial.track) {
+    return {target_track: preview_time_trial.track, load_all_tracks: false};
+  }
+  return {target_track: null, load_all_tracks: true};
+}
+
+function prefetch_asset_manifest(quality) {
+  if (!quality || asset_manifest_cache[quality]) return;
+  let slot = {value: null, promise: null};
+  slot.promise = fetch_asset_manifest({
+    quality,
+    base_url: "/game",
+    fetch_impl: fetch,
+  }).then((manifest) => {
+    slot.value = manifest;
+    return manifest;
+  }).catch(() => {
+    if (asset_manifest_cache[quality] === slot) {
+      delete asset_manifest_cache[quality];
+    }
+    return null;
+  });
+  asset_manifest_cache[quality] = slot;
+}
+
+async function get_asset_manifest(quality, signal = null) {
+  check_aborted(signal);
+  let existing = asset_manifest_cache[quality];
+  if (existing && existing.value) {
+    return existing.value;
+  }
+  if (existing && existing.promise) {
+    let resolved = await existing.promise;
+    check_aborted(signal);
+    if (resolved) return resolved;
+  }
+  let manifest = await fetch_asset_manifest({
+    quality,
+    base_url: "/game",
+    fetch_impl: fetch,
+    signal,
+  });
+  asset_manifest_cache[quality] = {value: manifest, promise: Promise.resolve(manifest)};
+  return manifest;
+}
+
 async function refresh_cached_qualities() {
   try {
     let version = await get_data_version();
     let stored_ver = (await check_db("/version")) ? await read_db("/version") : null;
-    if (String(stored_ver) !== String(version)) {
-      cached_qualities = {low: false, mid: false, high: false};
-      return;
-    }
-    for (let q of VALID_QUALITIES) {
-      cached_qualities[q] = Boolean(await check_db(`/game/data_${q}.tar.gz`));
-    }
+    let version_ok = String(stored_ver) === String(version);
+    let target = get_active_asset_target();
+
+    await Promise.all(
+      VALID_QUALITIES.map(async (q) => {
+        let manifest = null;
+        try {
+          manifest = await get_asset_manifest(q);
+        }
+        catch {}
+        if (!version_ok) {
+          cached_qualities[q] = false;
+          return;
+        }
+        if (manifest) {
+          let plan = resolve_asset_plan(manifest, target);
+          let status = await check_plan_cached({manifest, plan, cache: idb_cache});
+          cached_qualities[q] = Boolean(status.all_cached);
+        }
+        else {
+          cached_qualities[q] = Boolean(await check_db(`/game/data_${q}.tar.gz`));
+        }
+      })
+    );
   }
   catch {
     cached_qualities = {low: false, mid: false, high: false};
   }
 }
 
-async function fetch_manifest(url, signal) {
-  check_aborted(signal);
-  let path = url.split("/");
-  let filename = path.pop();
-  let base_url = path.join("/");
-
-  set_loading_state({
-    text: i18n.t("statusAssets"),
-    indeterminate: true,
-  });
-  let r1 = await fetch(url + ".manifest", {signal});
-  if (!r1.ok) {
-    throw new Error(`Failed to fetch manifest ${url}.manifest (HTTP ${r1.status})`);
-  }
-  let manifest = (await r1.text()).split("\n");
-  let size = parseInt(manifest.shift(), 10);
-  let chunks = manifest.map((line) => line.trim()).filter(Boolean);
-  return {filename, base_url, size: Number.isFinite(size) ? size : 0, chunks};
-}
-
-async function* stream_manifest_chunks({base_url, size, chunks}, signal) {
-  let chunk_count = chunks.length;
-  let downloaded_bytes = 0;
-  let prefetch = (chunk_name) => {
-    let p = fetch(`${base_url}/${chunk_name}`, {signal});
-    p.catch(() => {});
-    return p;
-  };
-  let next_fetch = chunk_count > 0 ? prefetch(chunks[0]) : null;
-
-  for (let i = 0; i < chunk_count; i++) {
-    check_aborted(signal);
-    let chunk_name = chunks[i];
-    let current_fetch = next_fetch;
-    next_fetch = i + 1 < chunk_count ? prefetch(chunks[i + 1]) : null;
-
-    let response = await current_fetch;
-    check_aborted(signal);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch chunk ${chunk_name} (HTTP ${response.status})`);
-    }
-
-    if (response.body && typeof response.body.getReader === "function") {
-      let reader = response.body.getReader();
+async function get_data_version() {
+  if (!data_version_promise) {
+    data_version_promise = (async () => {
       try {
-        while (true) {
-          check_aborted(signal);
-          let {done, value} = await reader.read();
-          if (done) break;
-          if (!value || value.length === 0) continue;
-          downloaded_bytes += value.length;
-          let pct = size > 0 ? Math.min(92, (downloaded_bytes / size) * 92) : 0;
-          set_loading_state({
-            text: i18n.t("statusAssets"),
-            percent: pct,
-            indeterminate: false,
-          });
-          yield value;
+        let response = await fetch("/game/data_version.txt", {cache: "no-cache"});
+        if (response.ok) {
+          let version = (await response.text()).trim();
+          if (version) return version;
         }
       }
-      catch (err) {
-        try { reader.cancel(); } catch {}
-        throw err;
-      }
-    }
-    else {
-      let bytes = new Uint8Array(await response.arrayBuffer());
-      check_aborted(signal);
-      downloaded_bytes += bytes.length;
-      let pct = size > 0 ? Math.min(92, (downloaded_bytes / size) * 92) : 0;
-      set_loading_state({
-        text: i18n.t("statusAssets"),
-        percent: pct,
-        indeterminate: false,
-      });
-      yield bytes;
-    }
+      catch {}
+      return data_version;
+    })();
   }
-}
-
-async function extract_tar(url, fs_path, use_cache = false, signal = null) {
-  check_aborted(signal);
-  let filename = url.split("/").pop();
-  let fs_writer = create_fs_tar_writer(FS, fs_path);
-
-  if (use_cache && await check_db(url)) {
-    set_loading_state({
-      text: i18n.t("statusUnpacking"),
-      percent: 0,
-      indeterminate: false,
-    });
-    await wait_for_frame();
-    check_aborted(signal);
-    let t_start = performance.now();
-    let meta = await read_db(url);
-    let chunk_count = meta && typeof meta.chunk_count === "number" ? meta.chunk_count : 0;
-    let total_bytes = 0;
-    let parser = create_tar_stream_parser({on_entry: fs_writer.write_entry});
-
-    for (let i = 0; i < chunk_count; i++) {
-      check_aborted(signal);
-      let pct = chunk_count > 0 ? (i / chunk_count) * 92 : 0;
-      set_loading_state({
-        text: i18n.t("statusUnpacking"),
-        percent: pct,
-        indeterminate: false,
-      });
-      let chunk_array = await read_db(url + "." + i);
-      check_aborted(signal);
-      if (chunk_array && chunk_array.length) {
-        total_bytes += chunk_array.length;
-        parser.push(chunk_array);
-      }
-    }
-
-    check_aborted(signal);
-    let stats = parser.finish();
-    let duration_ms = Math.round(performance.now() - t_start);
-    set_loading_state({
-      text: i18n.t("statusUnpacking"),
-      percent: 94,
-      indeterminate: false,
-    });
-    log_lifecycle("assets_cache_hit", {
-      filename,
-      bytes: total_bytes,
-      file_count: stats.files,
-      streaming: true,
-      duration_ms,
-    });
-    return;
-  }
-
-  let manifest = await fetch_manifest(url, signal);
-  let t0 = performance.now();
-  log_lifecycle("assets_download_start", {
-    filename,
-    size_bytes: manifest.size,
-    chunk_count: manifest.chunks.length,
-    streaming: true,
-  });
-
-  let cache_failed = false;
-  let cache_acc = use_cache
-    ? create_chunk_accumulator({
-        chunk_size: DEFAULT_CACHE_CHUNK_SIZE,
-        on_chunk: async (idx, slab) => {
-          if (cache_failed || (signal && signal.aborted)) return;
-          try {
-            await write_db(url + "." + idx, slab);
-          }
-          catch (err) {
-            cache_failed = true;
-            console.warn("IndexedDB asset cache write failed (continuing without cache):", err);
-          }
-        },
-      })
-    : null;
-
-  let result = await decompress_and_untar_stream({
-    compressed_chunks: stream_manifest_chunks(manifest, signal),
-    on_entry: fs_writer.write_entry,
-    on_decompressed_chunk: cache_acc ? (chunk) => cache_acc.push(chunk) : null,
-    pako_impl: pako,
-  });
-
-  check_aborted(signal);
-
-  if (cache_acc && !cache_failed) {
-    try {
-      let cached_meta = await cache_acc.finish();
-      if (!cache_failed && !(signal && signal.aborted)) {
-        await write_db(url, cached_meta);
-        cached_qualities[selected_quality] = true;
-      }
-    }
-    catch (err) {
-      cache_failed = true;
-      console.warn("IndexedDB asset cache finalize failed (continuing without cache):", err);
-    }
-  }
-
-  let total_ms = Math.round(performance.now() - t0);
-  set_loading_state({
-    text: i18n.t("statusAssets"),
-    percent: 94,
-    indeterminate: false,
-  });
-  log_lifecycle("assets_untar_done", {
-    filename,
-    size_bytes: manifest.size,
-    inflated_bytes: result.inflated_bytes,
-    file_count: result.files,
-    used_native: result.used_native,
-    streaming: true,
-    cached_ok: Boolean(use_cache && !cache_failed),
-    duration_ms: total_ms,
-  });
-}
-
-async function get_data_version() {
-  try {
-    let response = await fetch("/game/data_version.txt", {cache: "no-cache"});
-    if (response.ok) {
-      let version = (await response.text()).trim();
-      if (version) return version;
-    }
-  }
-  catch {}
-  return data_version;
+  return data_version_promise;
 }
 
 async function apply_gui_overlay(url, fs_path, signal) {
@@ -1279,7 +1166,7 @@ async function apply_po_overlay(url, version_url, fs_path, signal) {
   });
 }
 
-async function load_data(quality, signal) {
+async function load_data(quality, {target_track = null, load_all_tracks = true, signal = null} = {}) {
   check_aborted(signal);
   let version = await get_data_version();
   if (!await check_db("/version") || String(await read_db("/version")) !== String(version)) {
@@ -1288,13 +1175,57 @@ async function load_data(quality, signal) {
     cached_qualities = {low: false, mid: false, high: false};
   }
 
-  if (loaded_data_quality !== quality) {
-    let data_url = `/game/data_${quality}.tar.gz`;
-    await extract_tar(data_url, "/data", true, signal);
+  set_loading_state({
+    text: i18n.t("statusAssets"),
+    indeterminate: true,
+  });
+  let manifest = await get_asset_manifest(quality, signal);
+  let plan = resolve_asset_plan(manifest, {target_track, load_all_tracks});
+
+  let needs_unpack = true;
+  if (manifest.format === 2 && loaded_assets_state && loaded_assets_state.quality === quality && loaded_assets_state.core_loaded) {
+    needs_unpack = plan.track_ids.some((id) => !loaded_assets_state.loaded_tracks.has(id));
+  }
+  else if (manifest.format !== 2 && loaded_data_quality === quality) {
+    needs_unpack = false;
+  }
+
+  if (needs_unpack) {
+    if (!loaded_assets_state || loaded_assets_state.quality !== quality) {
+      loaded_assets_state = {quality, core_loaded: false, loaded_tracks: new Set()};
+    }
+    let result = await load_split_assets({
+      manifest,
+      plan,
+      fs: FS,
+      fs_path: "/data",
+      cache: idb_cache,
+      fetch_impl: fetch,
+      pako_impl: pako,
+      signal,
+      loaded_state: loaded_assets_state,
+      wait_for_frame,
+      on_lifecycle: log_lifecycle,
+      on_progress: ({phase, percent}) => {
+        set_loading_state({
+          text: phase === "unpacking" ? i18n.t("statusUnpacking") : i18n.t("statusAssets"),
+          percent,
+          indeterminate: false,
+        });
+      },
+    });
+    if (result.state) {
+      loaded_assets_state = result.state;
+    }
+    cached_qualities[quality] = true;
+  }
+
+  if (overlays_applied_quality !== quality) {
     await apply_gui_overlay("/game/data_gui.tar.gz", "/data", signal);
     await apply_po_overlay("/game/data_po.tar.gz", "/game/data_po_version.txt", "/data", signal);
-    loaded_data_quality = quality;
+    overlays_applied_quality = quality;
   }
+  loaded_data_quality = quality;
 }
 
 async function load_idbfs() {
@@ -1416,7 +1347,11 @@ async function prepare_game() {
   start_preconnect_if_needed();
 
   try {
-    await load_data(quality, signal);
+    // Time Trial & Daily launches only unpack core + the single target track;
+    // Multiplayer Lobby launches keep all playable tracks ready for voting.
+    let target_track = time_trial && typeof time_trial.track === "string" ? time_trial.track : null;
+    let load_all_tracks = Boolean(connect_to_lobby || !target_track);
+    await load_data(quality, {target_track, load_all_tracks, signal});
     check_aborted(signal);
     await wait_for_frame();
     check_aborted(signal);
@@ -1833,9 +1768,10 @@ async function run_early_discord_boot() {
       }
     },
   });
-  // Fire manifest, launch preview, data version, and config all at t = 0ms.
+  // Fire manifest, launch preview, asset index, data version, and config all at t = 0ms.
   manifest_promise = globalThis.stkDiscordPresence.loadManifest();
   fetch_launch_preview_early();
+  prefetch_asset_manifest(selected_quality);
   let version_promise = get_data_version().catch(() => data_version);
 
   try {
