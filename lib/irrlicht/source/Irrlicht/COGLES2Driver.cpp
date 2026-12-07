@@ -825,6 +825,10 @@ namespace video
 					break;
 				}
 
+				// GL_ARRAY_BUFFER is global GL state (not restored by glBindVertexArray(0));
+				// unbind it so subsequent client-side 2D UI draws don't read from this VBO.
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+
 				HWBuffer->vao_vType = vType;
 				HWBuffer->vao_valid = true;
 			}
