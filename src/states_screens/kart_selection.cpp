@@ -392,24 +392,15 @@ void KartSelectionScreen::init()
 
     if (LabelWidget* title = getWidget<LabelWidget>("title"))
     {
-        if (tt_bridge->isDailyChallenge())
+        if (tt_bridge->isDailyChallenge() &&
+            has_daily_kart_rule &&
+            !tt_bridge->getKartRuleLabel().empty())
         {
-            if (has_daily_kart_rule && !tt_bridge->getKartRuleLabel().empty())
-            {
-                // I18N: Header on kart selection screen for a Daily Time Trial (%d is daily number, %s is kart rule)
-                title->setText(
-                    _("Daily #%d — %s",
-                      tt_bridge->getDailyNumber(),
-                      StringUtils::utf8ToWide(tt_bridge->getKartRuleLabel())),
-                    false);
-            }
-            else
-            {
-                // I18N: Header on kart selection screen for an unrestricted Daily Time Trial (%d is daily number)
-                title->setText(
-                    _("Daily #%d — Choose a Kart", tt_bridge->getDailyNumber()),
-                    false);
-            }
+            irr::core::stringw title_text = _("Choose a Kart");
+            title_text += L" (";
+            title_text += StringUtils::utf8ToWide(tt_bridge->getKartRuleLabel());
+            title_text += L")";
+            title->setText(title_text, false);
         }
         else
         {
