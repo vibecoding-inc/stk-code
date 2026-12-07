@@ -1,15 +1,16 @@
 // Viewport sizing and safe-area inset tracker for SuperTuxKart WASM.
 //
-// Keeps SDL2's logical window size matched 1:1 to the CSS viewport (with
-// SDL_WINDOW_ALLOW_HIGHDPI handling devicePixelRatio scaling into the WebGL
-// drawing buffer), preventing stretching on ultrawide mobile phones and
-// resized Discord Activity frames. Also passes CSS safe-area insets (in CSS
-// pixels, which CIrrDeviceSDL multiplies by NativeScale) into Irrlicht's
-// native Top/Bottom/Left/RightPadding so the 3D world renders edge-to-edge
-// while HUD controls clear cutouts and rounded corners.
+// Computes the WebGL drawing-buffer dimensions from the CSS viewport and a
+// capped devicePixelRatio (default max 1.5x) so high-DPR phones (e.g. 2.625x-3x)
+// and 4K/Retina laptops don't render at 2.5-8M+ pixels. CIrrDeviceSDL omits
+// SDL_WINDOW_ALLOW_HIGHDPI on Emscripten so SDL2 uses these exact drawable
+// dimensions (NativeScale = 1.0) while scaling CSS mouse/touch events cleanly.
+// Safe-area insets are scaled by the same effective DPR into drawable pixels
+// for Irrlicht's Top/Bottom/Left/RightPadding.
 
 const MAX_HORIZONTAL_PADDING_FRACTION = 0.05;
 const MAX_VERTICAL_PADDING_FRACTION = 0.04;
+export const DEFAULT_MAX_DPR = 1.5;
 
 function parse_px(value) {
   if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, value);
@@ -22,6 +23,7 @@ export function compute_viewport_metrics({
   css_width,
   css_height,
   dpr = 1,
+  max_dpr = DEFAULT_MAX_DPR,
   raw_insets = {},
 } = {}) {
   let w = typeof css_width === "number" && Number.isFinite(css_width) && css_width > 0
@@ -31,28 +33,39 @@ export function compute_viewport_metrics({
     ? Math.max(200, Math.round(css_height))
     : 768;
   let safe_dpr = typeof dpr === "number" && Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  let cap = typeof max_dpr === "number" && Number.isFinite(max_dpr) && max_dpr > 0
+    ? max_dpr
+    : DEFAULT_MAX_DPR;
+  let effective_dpr = Math.min(safe_dpr, cap);
+
+  let render_width = Math.max(320, Math.round(w * effective_dpr));
+  let render_height = Math.max(200, Math.round(h * effective_dpr));
 
   let max_h_pad = Math.round(w * MAX_HORIZONTAL_PADDING_FRACTION);
   let max_v_pad = Math.round(h * MAX_VERTICAL_PADDING_FRACTION);
 
-  let pad_top = Math.min(max_v_pad, Math.round(parse_px(raw_insets.top)));
-  let pad_bottom = Math.min(max_v_pad, Math.round(parse_px(raw_insets.bottom)));
-  let pad_left = Math.min(max_h_pad, Math.round(parse_px(raw_insets.left)));
-  let pad_right = Math.min(max_h_pad, Math.round(parse_px(raw_insets.right)));
+  let css_pad_top = Math.min(max_v_pad, Math.round(parse_px(raw_insets.top)));
+  let css_pad_bottom = Math.min(max_v_pad, Math.round(parse_px(raw_insets.bottom)));
+  let css_pad_left = Math.min(max_h_pad, Math.round(parse_px(raw_insets.left)));
+  let css_pad_right = Math.min(max_h_pad, Math.round(parse_px(raw_insets.right)));
 
   return {
     css_width: w,
     css_height: h,
     dpr: safe_dpr,
-    pad_top,
-    pad_bottom,
-    pad_left,
-    pad_right,
+    effective_dpr,
+    render_width,
+    render_height,
+    pad_top: Math.round(css_pad_top * effective_dpr),
+    pad_bottom: Math.round(css_pad_bottom * effective_dpr),
+    pad_left: Math.round(css_pad_left * effective_dpr),
+    pad_right: Math.round(css_pad_right * effective_dpr),
   };
 }
 
 export function create_viewport_tracker({
   global_scope = typeof globalThis !== "undefined" ? globalThis : {},
+  max_dpr = DEFAULT_MAX_DPR,
 } = {}) {
   let scope = global_scope || {};
   let probe_el = null;
@@ -95,17 +108,18 @@ export function create_viewport_tracker({
       css_width,
       css_height,
       dpr,
+      max_dpr,
       raw_insets: read_raw_insets(),
     });
-    last_key = `${metrics.css_width}x${metrics.css_height}:${metrics.pad_top},${metrics.pad_bottom},${metrics.pad_left},${metrics.pad_right}`;
+    last_key = `${metrics.render_width}x${metrics.render_height}:${metrics.pad_top},${metrics.pad_bottom},${metrics.pad_left},${metrics.pad_right}`;
     return metrics;
   }
 
   function writeMetrics(out_i32, offset_i32) {
     if (!out_i32 || typeof offset_i32 !== "number") return 0;
     let m = getMetrics();
-    out_i32[offset_i32] = m.css_width;
-    out_i32[offset_i32 + 1] = m.css_height;
+    out_i32[offset_i32] = m.render_width;
+    out_i32[offset_i32 + 1] = m.render_height;
     out_i32[offset_i32 + 2] = m.pad_top;
     out_i32[offset_i32 + 3] = m.pad_bottom;
     out_i32[offset_i32 + 4] = m.pad_left;
@@ -120,8 +134,8 @@ export function create_viewport_tracker({
     let m = getMetrics();
     if (last_key === prev) return 0;
     if (out_i32 && typeof offset_i32 === "number") {
-      out_i32[offset_i32] = m.css_width;
-      out_i32[offset_i32 + 1] = m.css_height;
+      out_i32[offset_i32] = m.render_width;
+      out_i32[offset_i32 + 1] = m.render_height;
       out_i32[offset_i32 + 2] = m.pad_top;
       out_i32[offset_i32 + 3] = m.pad_bottom;
       out_i32[offset_i32 + 4] = m.pad_left;
