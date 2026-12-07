@@ -113,19 +113,26 @@ if(EMSCRIPTEN)
     # (crossOriginIsolated=false, SharedArrayBuffer unavailable).
     # SPTextureManager, SFXManager, NewsManager, and RequestManager avoid
     # spawning background threads under __EMSCRIPTEN__.
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -sUSE_SDL=2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -sUSE_SDL=2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -sUSE_SDL=2 -msimd128 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -sUSE_SDL=2 -msimd128 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm")
 
     # STK renders through Irrlicht -> SDL2 on the browser main thread via
     # Emscripten's EGL/WebGL2 backend.
     # Keep --profiling-funcs so browser & telemetry stack traces include C++
     # function names (lightweight WASM `name` section, no DWARF bloat).
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SOURCE_DIR}/wasm/prefix/lib/ -sENVIRONMENT=web -lidbfs.js -lwebsocket.js -sASSERTIONS=1 -sSTACK_SIZE=30000000 -sMIN_WEBGL_VERSION=2 -sFULL_ES2 -sFULL_ES3 -sGL_FFP_ONLY -sUSE_SDL_MIXER=2 -lopenal -sINITIAL_MEMORY=768MB -sWASM_BIGINT -lcrypto -fwasm-exceptions --profiling-funcs")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SOURCE_DIR}/wasm/prefix/lib/ -sENVIRONMENT=web -lidbfs.js -lwebsocket.js -sASSERTIONS=1 -sSTACK_SIZE=30000000 -sMIN_WEBGL_VERSION=2 -sFULL_ES2 -sFULL_ES3 -sGL_FFP_ONLY -sUSE_SDL_MIXER=2 -lopenal -sINITIAL_MEMORY=768MB -sWASM_BIGINT -lcrypto -msimd128 -fwasm-exceptions --profiling-funcs")
 
     if(CMAKE_BUILD_TYPE MATCHES Debug)
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --profiling")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -g")
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g")
+    else()
+        # Pass -O3 -flto to both compile and link stages so LLVM performs
+        # cross-TU inlining across STK/Irrlicht/Bullet and Binaryen runs
+        # wasm-opt -O3 at link time (keeping -sASSERTIONS=1 intact).
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O3 -flto")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -flto")
+        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -O3 -flto")
     endif()
 
 endif()
