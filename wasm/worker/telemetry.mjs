@@ -204,8 +204,10 @@ export async function handleTelemetry({request, env, ctx}) {
     if (metrics) {
       line.phase = clamp_meta_field(metrics.phase);
       line.track_ident = clamp_meta_field(metrics.track_ident);
+      if (metrics.reason) line.reason = clamp_meta_field(metrics.reason);
       if (metrics.fps_avg !== undefined) line.fps_avg = finite_or(metrics.fps_avg, 0);
       if (metrics.ft_p95_ms !== undefined) line.ft_p95_ms = finite_or(metrics.ft_p95_ms, 0);
+      if (metrics.dt_ms !== undefined) line.dt_ms = finite_or(metrics.dt_ms, 0);
       if (metrics.cpu_ms_avg !== undefined) line.cpu_ms_avg = finite_or(metrics.cpu_ms_avg, 0);
       if (metrics.track_load_ms !== undefined) line.track_load_ms = finite_or(metrics.track_load_ms, 0);
       if (metrics.enet_rtt_ms !== undefined) line.enet_rtt_ms = finite_or(metrics.enet_rtt_ms, 0);

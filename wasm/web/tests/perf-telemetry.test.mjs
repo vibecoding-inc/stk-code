@@ -341,6 +341,15 @@ test("recordTrackLoad emits a track_load perf entry and clears rAF baseline to a
     track_load_ms: 2400,
     model_load_ms: 1700,
     karts_load_ms: 450,
+    materials_ms: 120,
+    graph_ms: 45,
+    main_mesh_ms: 810,
+    physics_bvh_ms: 340,
+    objects_ms: 295,
+    sky_ms: 90,
+    preload_textures: 42,
+    preload_meshes: 7,
+    preload_done: true,
     total_karts: 8,
     in_multiplayer: true,
   });
@@ -351,9 +360,20 @@ test("recordTrackLoad emits a track_load perf entry and clears rAF baseline to a
   assert.equal(load.track_load_ms, 2400);
   assert.equal(load.model_load_ms, 1700);
   assert.equal(load.karts_load_ms, 450);
+  assert.equal(load.materials_ms, 120);
+  assert.equal(load.graph_ms, 45);
+  assert.equal(load.main_mesh_ms, 810);
+  assert.equal(load.physics_bvh_ms, 340);
+  assert.equal(load.objects_ms, 295);
+  assert.equal(load.sky_ms, 90);
+  assert.equal(load.preload_textures, 42);
+  assert.equal(load.preload_meshes, 7);
+  assert.equal(load.preload_done, true);
   assert.equal(load.wasm_heap_mb, 512);
   assert.equal(env.records.length, 1);
   assert.equal(env.records[0].source, "perf");
+  // Track loads >= 1000 ms flush telemetry immediately.
+  assert.equal(env.get_flushes(), 1);
 
   // First rAF after the 2400 ms load must NOT count as a 2400 ms gameplay stall.
   env.step_frame(2400);
@@ -361,6 +381,73 @@ test("recordTrackLoad emits a track_load perf entry and clears rAF baseline to a
   let flushed = monitor.flush({reason: "manual", force: true});
   assert.equal(flushed.stalls_100, 0);
   assert.ok(flushed.ft_max_ms < 20);
+
+  monitor.dispose();
+});
+
+test("create_perf_monitor emits rate-limited lag_spike events on long visible frames", () => {
+  let env = make_env();
+  let context = {
+    phase: "race",
+    track_ident: "black_forest",
+    mode_name: "Time Trial",
+    total_karts: 1,
+    human_players: 1,
+    in_multiplayer: false,
+  };
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => context,
+    get_canvas: () => ({width: 1280, height: 720}),
+    get_heap_u8: () => ({byteLength: 256 * 1024 * 1024}),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 60000,
+    min_samples: 50,
+    lag_spike_ms: 250,
+    max_lag_spikes_per_min: 3,
+  });
+
+  monitor.start();
+  env.step_frame(16.67);
+  env.step_frame(100); // below 250ms threshold -> no lag_spike
+  assert.equal(env.records.length, 0);
+
+  // 320ms spike -> logged as warn lag_spike, does NOT trigger immediate flush (< 500ms)
+  env.step_frame(320);
+  assert.equal(env.records.length, 1);
+  assert.equal(env.records[0].level, "warn");
+  assert.equal(env.records[0].source, "perf");
+  assert.equal(env.records[0].metrics.reason, "lag_spike");
+  assert.equal(env.records[0].metrics.phase, "race");
+  assert.equal(env.records[0].metrics.track_ident, "black_forest");
+  assert.equal(env.records[0].metrics.dt_ms, 320);
+  assert.equal(env.records[0].metrics.ft_max_ms, 320);
+  assert.equal(env.records[0].metrics.wasm_heap_mb, 256);
+  assert.equal(env.get_flushes(), 0);
+
+  // 850ms spike -> logged AND flushed immediately (>= 500ms)
+  env.step_frame(850);
+  assert.equal(env.records.length, 2);
+  assert.equal(env.records[1].metrics.dt_ms, 850);
+  assert.equal(env.get_flushes(), 1);
+
+  // 3rd spike fits in cap; 4th spike within 60s is rate-limited.
+  env.step_frame(300);
+  env.step_frame(400);
+  assert.equal(env.records.length, 3);
+
+  // After 60s elapse, rate limit window opens again.
+  env.set_now(env.get_now() + 61_000);
+  let manual = monitor.recordLagSpike({dt_ms: 610, tag: "kart_confirm"});
+  assert.ok(manual);
+  assert.equal(manual.reason, "lag_spike");
+  assert.equal(manual.tag, "kart_confirm");
+  assert.equal(manual.dt_ms, 610);
+  assert.equal(env.records.length, 4);
+  assert.equal(env.get_flushes(), 2);
 
   monitor.dispose();
 });

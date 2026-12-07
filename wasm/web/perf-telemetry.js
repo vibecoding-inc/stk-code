@@ -16,6 +16,16 @@ const DEFAULT_MAX_SAMPLES = 3600;
 // than a real rendered frame. Stalls between 100 ms and 5000 ms ARE kept so
 // shader-compile hitches and GC freezes show up in ft_max_ms / stalls_250.
 const MAX_FRAME_DT_MS = 5000;
+const DEFAULT_LAG_SPIKE_MS = 250;
+const LAG_SPIKE_FLUSH_MS = 500;
+const LAG_SPIKE_RATE_WINDOW_MS = 60_000;
+const DEFAULT_MAX_LAG_SPIKES_PER_MIN = 10;
+
+function non_neg_int_or_undefined(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined;
+}
 
 function round1(value) {
   return typeof value === "number" && Number.isFinite(value)
@@ -113,6 +123,8 @@ export function create_perf_monitor({
   window_ms = DEFAULT_WINDOW_MS,
   min_samples = DEFAULT_MIN_SAMPLES,
   max_samples = DEFAULT_MAX_SAMPLES,
+  lag_spike_ms = DEFAULT_LAG_SPIKE_MS,
+  max_lag_spikes_per_min = DEFAULT_MAX_LAG_SPIKES_PER_MIN,
 } = {}) {
   let scope = global_scope || (typeof globalThis !== "undefined" ? globalThis : {});
   let clock =
@@ -143,6 +155,7 @@ export function create_perf_monitor({
   let current_context = normalize_context(null);
   let listeners = [];
   let engine_acc = null;
+  let lag_spike_timestamps = [];
 
   function make_engine_acc() {
     return {
@@ -329,6 +342,90 @@ export function create_perf_monitor({
     catch {}
   }
 
+  function emit_lag_spike(dt_ms, ts, extra = null) {
+    try {
+      if (disposed) return null;
+      if (typeof dt_ms !== "number" || !Number.isFinite(dt_ms) || dt_ms <= 0) {
+        return null;
+      }
+      let now_ts = typeof ts === "number" && Number.isFinite(ts) ? ts : clock();
+      let cutoff = now_ts - LAG_SPIKE_RATE_WINDOW_MS;
+      while (lag_spike_timestamps.length > 0 && lag_spike_timestamps[0] < cutoff) {
+        lag_spike_timestamps.shift();
+      }
+      if (max_lag_spikes_per_min > 0 && lag_spike_timestamps.length >= max_lag_spikes_per_min) {
+        return null;
+      }
+      lag_spike_timestamps.push(now_ts);
+
+      let ctx = read_context();
+      let canvas = read_canvas_metrics();
+      let memory = read_memory_metrics();
+      let lan = read_lan_metrics();
+      let rounded_dt = round1(dt_ms);
+
+      let payload = {
+        reason: "lag_spike",
+        phase: ctx.phase,
+        track_ident: ctx.track_ident,
+        mode_name: ctx.mode_name,
+        total_karts: ctx.total_karts,
+        human_players: ctx.human_players,
+        in_multiplayer: ctx.in_multiplayer,
+        dt_ms: rounded_dt,
+        ft_max_ms: rounded_dt,
+        stalls_100: 1,
+        ...canvas,
+        ...memory,
+      };
+      if (lan) {
+        Object.assign(payload, lan);
+      }
+      if (extra && typeof extra === "object") {
+        if (typeof extra.tag === "string" && extra.tag) {
+          payload.tag = extra.tag;
+        }
+        if (typeof extra.phase === "string" && extra.phase) {
+          payload.phase = extra.phase;
+        }
+        if (typeof extra.track_ident === "string" && extra.track_ident) {
+          payload.track_ident = extra.track_ident;
+        }
+      }
+
+      let tel = typeof get_telemetry === "function" ? get_telemetry() : null;
+      if (tel && typeof tel.record === "function") {
+        tel.record({
+          level: "warn",
+          source: "perf",
+          message: `[perf] ${JSON.stringify(payload)}`,
+          metrics: payload,
+        });
+        if (dt_ms >= LAG_SPIKE_FLUSH_MS && typeof tel.flush === "function") {
+          tel.flush();
+        }
+      }
+      return payload;
+    }
+    catch {
+      return null;
+    }
+  }
+
+  function recordLagSpike(details) {
+    try {
+      if (disposed || !details || typeof details !== "object") return null;
+      let dt_ms = typeof details.dt_ms === "number" && Number.isFinite(details.dt_ms)
+        ? details.dt_ms
+        : 0;
+      if (dt_ms <= 0) return null;
+      return emit_lag_spike(dt_ms, clock(), details);
+    }
+    catch {
+      return null;
+    }
+  }
+
   function recordTrackLoad(details) {
     try {
       if (disposed || !details || typeof details !== "object") return null;
@@ -336,18 +433,9 @@ export function create_perf_monitor({
       // so the resume frame isn't misreported as an in-race stutter.
       last_frame_ms = null;
       let track_ident = typeof details.track_ident === "string" ? details.track_ident : "";
-      let track_load_ms =
-        typeof details.track_load_ms === "number" && Number.isFinite(details.track_load_ms) && details.track_load_ms >= 0
-          ? Math.round(details.track_load_ms)
-          : 0;
-      let model_load_ms =
-        typeof details.model_load_ms === "number" && Number.isFinite(details.model_load_ms) && details.model_load_ms >= 0
-          ? Math.round(details.model_load_ms)
-          : 0;
-      let karts_load_ms =
-        typeof details.karts_load_ms === "number" && Number.isFinite(details.karts_load_ms) && details.karts_load_ms >= 0
-          ? Math.round(details.karts_load_ms)
-          : 0;
+      let track_load_ms = non_neg_int_or_undefined(details.track_load_ms) ?? 0;
+      let model_load_ms = non_neg_int_or_undefined(details.model_load_ms) ?? 0;
+      let karts_load_ms = non_neg_int_or_undefined(details.karts_load_ms) ?? 0;
       let total_karts = Number.isInteger(details.total_karts) ? details.total_karts : 0;
       let in_multiplayer = Boolean(details.in_multiplayer);
       let canvas = read_canvas_metrics();
@@ -366,6 +454,26 @@ export function create_perf_monitor({
         ...memory,
       };
 
+      const optional_int_fields = [
+        "materials_ms",
+        "graph_ms",
+        "main_mesh_ms",
+        "physics_bvh_ms",
+        "objects_ms",
+        "sky_ms",
+        "preload_textures",
+        "preload_meshes",
+      ];
+      for (let field of optional_int_fields) {
+        let val = non_neg_int_or_undefined(details[field]);
+        if (val !== undefined) {
+          payload[field] = val;
+        }
+      }
+      if (typeof details.preload_done === "boolean") {
+        payload.preload_done = details.preload_done;
+      }
+
       let tel = typeof get_telemetry === "function" ? get_telemetry() : null;
       if (tel && typeof tel.record === "function") {
         tel.record({
@@ -374,6 +482,9 @@ export function create_perf_monitor({
           message: `[perf] ${JSON.stringify(payload)}`,
           metrics: payload,
         });
+        if (track_load_ms >= 1000 && typeof tel.flush === "function") {
+          tel.flush();
+        }
       }
       return payload;
     }
@@ -456,6 +567,9 @@ export function create_perf_monitor({
             }
             if (deltas.length < max_samples) {
               deltas.push(dt);
+            }
+            if (lag_spike_ms > 0 && dt >= lag_spike_ms) {
+              emit_lag_spike(dt, ts);
             }
           }
         }
@@ -592,6 +706,7 @@ export function create_perf_monitor({
     onContextChange,
     recordEngineSample,
     recordTrackLoad,
+    recordLagSpike,
     dispose,
   };
 }
