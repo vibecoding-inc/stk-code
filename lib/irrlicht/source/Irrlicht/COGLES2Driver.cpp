@@ -704,6 +704,9 @@ namespace video
 		HWBuffer->vbo_indicesID = 0;
 		HWBuffer->vbo_verticesSize = 0;
 		HWBuffer->vbo_indicesSize = 0;
+		HWBuffer->vao_ID = 0;
+		HWBuffer->vao_vType = EVT_STANDARD;
+		HWBuffer->vao_valid = false;
 
 		if (!updateHardwareBuffer(HWBuffer))
 		{
@@ -721,6 +724,15 @@ namespace video
 			return;
 
 		SHWBufferLink_opengl *HWBuffer = (SHWBufferLink_opengl*)_HWBuffer;
+#ifdef _IRR_COMPILE_WITH_SDL_DEVICE_
+		if (HWBuffer->vao_ID)
+		{
+			if (glDeleteVertexArrays)
+				glDeleteVertexArrays(1, &HWBuffer->vao_ID);
+			HWBuffer->vao_ID = 0;
+			HWBuffer->vao_valid = false;
+		}
+#endif
 		if (HWBuffer->vbo_verticesID)
 		{
 			glDeleteBuffers(1, &HWBuffer->vbo_verticesID);
@@ -750,6 +762,119 @@ namespace video
 		HWBuffer->LastUsed = 0;//reset count
 
 		const scene::IMeshBuffer* mb = HWBuffer->MeshBuffer;
+		const scene::E_PRIMITIVE_TYPE pType = mb->getPrimitiveType();
+		const u32 vertexCount = mb->getVertexCount();
+		const u32 primitiveCount = indiceToPrimitiveCount(pType, mb->getIndexCount());
+
+#ifdef _IRR_COMPILE_WITH_SDL_DEVICE_
+		// Fast path (WebGL2 / GLES3): bind a cached VAO so each 3D draw call
+		// avoids ~14 per-draw vertex-attrib / buffer-bind GL crossings.
+		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER && HWBuffer->vbo_verticesID &&
+			HWBuffer->Mapped_Index != scene::EHM_NEVER && HWBuffer->vbo_indicesID &&
+			glGenVertexArrays && glBindVertexArray && glDeleteVertexArrays &&
+			pType != scene::EPT_POINTS && pType != scene::EPT_POINT_SPRITES)
+		{
+			if (!primitiveCount || !vertexCount || !checkPrimitiveCount(primitiveCount))
+				return;
+
+			const E_VERTEX_TYPE vType = mb->getVertexType();
+			const E_INDEX_TYPE iType = mb->getIndexType();
+
+			setRenderStates3DMode();
+			CNullDriver::drawVertexPrimitiveList(0, vertexCount, 0, primitiveCount, vType, pType, iType);
+
+			if (!HWBuffer->vao_ID || !HWBuffer->vao_valid || HWBuffer->vao_vType != vType)
+			{
+				if (!HWBuffer->vao_ID)
+					glGenVertexArrays(1, &HWBuffer->vao_ID);
+
+				glBindVertexArray(HWBuffer->vao_ID);
+				glBindBuffer(GL_ARRAY_BUFFER, HWBuffer->vbo_verticesID);
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, HWBuffer->vbo_indicesID);
+
+				glEnableVertexAttribArray(EVA_POSITION);
+				glEnableVertexAttribArray(EVA_NORMAL);
+				glEnableVertexAttribArray(EVA_COLOR);
+				glEnableVertexAttribArray(EVA_TCOORD0);
+
+				switch (vType)
+				{
+				case EVT_STANDARD:
+					glVertexAttribPointer(EVA_POSITION, 3, GL_FLOAT, false, sizeof(S3DVertex), 0);
+					glVertexAttribPointer(EVA_NORMAL, 3, GL_FLOAT, false, sizeof(S3DVertex), (const u8*)0 + 12);
+					glVertexAttribPointer(EVA_COLOR, 4, GL_UNSIGNED_BYTE, true, sizeof(S3DVertex), (const u8*)0 + 24);
+					glVertexAttribPointer(EVA_TCOORD0, 2, GL_FLOAT, false, sizeof(S3DVertex), (const u8*)0 + 28);
+					break;
+				case EVT_2TCOORDS:
+					glVertexAttribPointer(EVA_POSITION, 3, GL_FLOAT, false, sizeof(S3DVertex2TCoords), (const u8*)0 + 0);
+					glVertexAttribPointer(EVA_NORMAL, 3, GL_FLOAT, false, sizeof(S3DVertex2TCoords), (const u8*)0 + 12);
+					glVertexAttribPointer(EVA_COLOR, 4, GL_UNSIGNED_BYTE, true, sizeof(S3DVertex2TCoords), (const u8*)0 + 24);
+					glVertexAttribPointer(EVA_TCOORD0, 2, GL_FLOAT, false, sizeof(S3DVertex2TCoords), (const u8*)0 + 28);
+					break;
+				case EVT_TANGENTS:
+					glEnableVertexAttribArray(EVA_TANGENT);
+					glEnableVertexAttribArray(EVA_BINORMAL);
+					glVertexAttribPointer(EVA_POSITION, 3, GL_FLOAT, false, sizeof(S3DVertexTangents), (const u8*)0 + 0);
+					glVertexAttribPointer(EVA_NORMAL, 3, GL_FLOAT, false, sizeof(S3DVertexTangents), (const u8*)0 + 12);
+					glVertexAttribPointer(EVA_COLOR, 4, GL_UNSIGNED_BYTE, true, sizeof(S3DVertexTangents), (const u8*)0 + 24);
+					glVertexAttribPointer(EVA_TCOORD0, 2, GL_FLOAT, false, sizeof(S3DVertexTangents), (const u8*)0 + 28);
+					glVertexAttribPointer(EVA_TANGENT, 3, GL_FLOAT, false, sizeof(S3DVertexTangents), (const u8*)0 + 36);
+					glVertexAttribPointer(EVA_BINORMAL, 3, GL_FLOAT, false, sizeof(S3DVertexTangents), (const u8*)0 + 48);
+					break;
+				default:
+					break;
+				}
+
+				HWBuffer->vao_vType = vType;
+				HWBuffer->vao_valid = true;
+			}
+			else
+			{
+				glBindVertexArray(HWBuffer->vao_ID);
+			}
+
+			GLenum indexSize = GL_UNSIGNED_SHORT;
+			if (iType == EIT_32BIT)
+			{
+#ifdef GL_OES_element_index_uint
+#ifndef GL_UNSIGNED_INT
+#define GL_UNSIGNED_INT 0x1405
+#endif
+				if (FeatureAvailable[IRR_OES_element_index_uint])
+					indexSize = GL_UNSIGNED_INT;
+#endif
+			}
+
+			switch (pType)
+			{
+			case scene::EPT_LINE_STRIP:
+				glDrawElements(GL_LINE_STRIP, primitiveCount + 1, indexSize, 0);
+				break;
+			case scene::EPT_LINE_LOOP:
+				glDrawElements(GL_LINE_LOOP, primitiveCount, indexSize, 0);
+				break;
+			case scene::EPT_LINES:
+				glDrawElements(GL_LINES, primitiveCount * 2, indexSize, 0);
+				break;
+			case scene::EPT_TRIANGLE_STRIP:
+				glDrawElements(GL_TRIANGLE_STRIP, primitiveCount + 2, indexSize, 0);
+				break;
+			case scene::EPT_TRIANGLE_FAN:
+				glDrawElements(GL_TRIANGLE_FAN, primitiveCount + 2, indexSize, 0);
+				break;
+			case scene::EPT_TRIANGLES:
+				glDrawElements((LastMaterial.Wireframe) ? GL_LINES : (LastMaterial.PointCloud) ? GL_POINTS : GL_TRIANGLES, primitiveCount * 3, indexSize, 0);
+				break;
+			default:
+				break;
+			}
+
+			glBindVertexArray(0);
+			testGLError();
+			return;
+		}
+#endif
+
 		const void *vertices = mb->getVertices();
 		const void *indexList = mb->getIndices();
 
@@ -766,9 +891,9 @@ namespace video
 		}
 
 
-		drawVertexPrimitiveList(vertices, mb->getVertexCount(),
-				indexList, indiceToPrimitiveCount(mb->getPrimitiveType(), mb->getIndexCount()),
-				mb->getVertexType(), mb->getPrimitiveType(),
+		drawVertexPrimitiveList(vertices, vertexCount,
+				indexList, primitiveCount,
+				mb->getVertexType(), pType,
 				mb->getIndexType());
 
 		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER && HWBuffer->vbo_verticesID)

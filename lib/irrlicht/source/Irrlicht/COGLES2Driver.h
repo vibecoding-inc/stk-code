@@ -110,13 +110,20 @@ namespace video
 
 		struct SHWBufferLink_opengl : public SHWBufferLink
 		{
-			SHWBufferLink_opengl(const scene::IMeshBuffer *meshBuffer): SHWBufferLink(meshBuffer), vbo_verticesID(0), vbo_indicesID(0) {}
+			SHWBufferLink_opengl(const scene::IMeshBuffer *meshBuffer)
+				: SHWBufferLink(meshBuffer), vbo_verticesID(0), vbo_indicesID(0),
+				  vbo_verticesSize(0), vbo_indicesSize(0),
+				  vao_ID(0), vao_vType(EVT_STANDARD), vao_valid(false) {}
 
 			u32 vbo_verticesID; //tmp
 			u32 vbo_indicesID; //tmp
 
 			u32 vbo_verticesSize; //tmp
 			u32 vbo_indicesSize; //tmp
+
+			u32 vao_ID;
+			E_VERTEX_TYPE vao_vType;
+			bool vao_valid;
 		};
 
 		bool updateVertexHardwareBuffer(SHWBufferLink_opengl *HWBuffer);
