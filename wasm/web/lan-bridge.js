@@ -39,6 +39,9 @@ export function create_lan_bridge({
   let rx_logged = false;
   let last_close_code = null;
   let last_close_reason = "";
+  let reconnects = 0;
+  let rx_dropped = 0;
+  let tx_dropped = 0;
 
   function emit_status(status) {
     for (let fn of status_listeners) {
@@ -163,6 +166,7 @@ export function create_lan_bridge({
           }
           if (rx_queue.length >= MAX_RX_QUEUE) {
             rx_queue.shift();
+            rx_dropped++;
           }
           rx_queue.push(bytes);
         }
@@ -267,6 +271,7 @@ export function create_lan_bridge({
     if (ws && (ws.readyState === 0 || (ws.readyState === 1 && !ready))) {
       if (tx_pending.length >= MAX_TX_PENDING) {
         tx_pending.shift();
+        tx_dropped++;
       }
       tx_pending.push(payload);
       return len;
@@ -289,6 +294,7 @@ export function create_lan_bridge({
   }
 
   function reconnect({on_status} = {}) {
+    reconnects++;
     if (ws) {
       let old_ws = ws;
       reset_socket_state(new Error("Reconnecting to multiplayer gateway."));
@@ -313,11 +319,28 @@ export function create_lan_bridge({
     };
   }
 
+  function getStats() {
+    let buffered_bytes =
+      ws && typeof ws.bufferedAmount === "number" && Number.isFinite(ws.bufferedAmount)
+        ? ws.bufferedAmount
+        : 0;
+    return {
+      connected: Boolean(ws && ready && ws.readyState === 1),
+      reconnects,
+      rx_dropped,
+      tx_dropped,
+      buffered_bytes,
+      rx_queue_len: rx_queue.length,
+      tx_pending_len: tx_pending.length,
+    };
+  }
+
   return {
     isAvailable,
     preconnect,
     reconnect,
     getState,
+    getStats,
     open,
     close,
     send,

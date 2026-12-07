@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  percentile,
+  summarize_frame_times,
+  create_perf_monitor,
+} from "../perf-telemetry.js";
+
+function make_env() {
+  let listeners = {};
+  let raf_callbacks = new Map();
+  let next_raf_id = 1;
+  let now_ms = 0;
+
+  let scope = {
+    devicePixelRatio: 2,
+    document: {visibilityState: "visible"},
+    performance: {
+      now: () => now_ms,
+      memory: {usedJSHeapSize: 48 * 1024 * 1024},
+    },
+    addEventListener(event, handler) {
+      (listeners[event] = listeners[event] || []).push(handler);
+    },
+    removeEventListener(event, handler) {
+      if (!listeners[event]) return;
+      listeners[event] = listeners[event].filter((h) => h !== handler);
+    },
+  };
+
+  let dispatch = (event, payload) => {
+    for (let handler of [...(listeners[event] || [])]) handler(payload);
+  };
+
+  let request_animation_frame = (cb) => {
+    let id = next_raf_id++;
+    raf_callbacks.set(id, cb);
+    return id;
+  };
+
+  let cancel_animation_frame = (id) => {
+    raf_callbacks.delete(id);
+  };
+
+  let step_frame = (delta_ms) => {
+    now_ms += delta_ms;
+    let pending = [...raf_callbacks.entries()];
+    raf_callbacks.clear();
+    for (let [, cb] of pending) {
+      cb(now_ms);
+    }
+  };
+
+  let records = [];
+  let flushes = 0;
+  let telemetry = {
+    record(entry) {
+      records.push(entry);
+    },
+    flush() {
+      flushes++;
+    },
+  };
+
+  return {
+    scope,
+    dispatch,
+    request_animation_frame,
+    cancel_animation_frame,
+    step_frame,
+    records,
+    get_flushes: () => flushes,
+    get_now: () => now_ms,
+    set_now: (v) => { now_ms = v; },
+    telemetry,
+    listeners,
+  };
+}
+
+test("percentile and summarize_frame_times compute FPS, percentiles, and jank counters", () => {
+  assert.equal(percentile([], 0.5), 0);
+  assert.equal(percentile([10, 20, 30, 40, 50], 0.5), 30);
+  assert.equal(percentile([10, 20, 30, 40, 50], 0.95), 50);
+
+  // 18 smooth 16.67ms frames + 1 40ms frame (>33ms) + 1 120ms stall (>50ms, >100ms)
+  let deltas = Array(18).fill(16.67).concat([40, 120]);
+  let s = summarize_frame_times(deltas);
+  assert.equal(s.frames, 20);
+  assert.equal(s.ft_p50_ms, 16.7);
+  assert.equal(s.ft_p95_ms, 40);
+  assert.equal(s.ft_p99_ms, 120);
+  assert.equal(s.ft_max_ms, 120);
+  assert.equal(s.jank_33_pct, 10);
+  assert.equal(s.jank_50_pct, 5);
+  assert.equal(s.stalls_100, 1);
+  assert.equal(s.stalls_250, 0);
+  // 20 frames in 460.06 ms -> ~43.5 FPS
+  assert.ok(s.fps_avg > 43 && s.fps_avg < 44);
+  assert.equal(s.fps_1pct_low, 8.3);
+});
+
+test("create_perf_monitor emits periodic perf summaries with context, canvas, memory, and LAN stats", () => {
+  let env = make_env();
+  let context = {
+    phase: "race",
+    track_ident: "abyss",
+    mode_name: "Normal Race",
+    total_karts: 8,
+    human_players: 3,
+    in_multiplayer: true,
+  };
+
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => context,
+    get_canvas: () => ({width: 1280, height: 720}),
+    get_heap_u8: () => ({byteLength: 512 * 1024 * 1024}),
+    get_lan_stats: () => ({
+      connected: true,
+      reconnects: 1,
+      rx_dropped: 2,
+      tx_dropped: 0,
+      buffered_bytes: 256,
+    }),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 1000,
+    min_samples: 10,
+  });
+
+  monitor.start();
+  // First frame sets baseline timestamp; next 60 frames at 16.67 ms cross 1000 ms window.
+  env.step_frame(16.67);
+  for (let i = 0; i < 60; i++) {
+    env.step_frame(16.67);
+  }
+
+  assert.equal(env.records.length, 1);
+  let entry = env.records[0];
+  assert.equal(entry.source, "perf");
+  assert.equal(entry.level, "info");
+  assert.match(entry.message, /^\[perf\] /);
+  assert.equal(entry.metrics.reason, "periodic");
+  assert.equal(entry.metrics.phase, "race");
+  assert.equal(entry.metrics.track_ident, "abyss");
+  assert.equal(entry.metrics.total_karts, 8);
+  assert.equal(entry.metrics.human_players, 3);
+  assert.equal(entry.metrics.in_multiplayer, true);
+  assert.equal(entry.metrics.canvas_w, 1280);
+  assert.equal(entry.metrics.canvas_h, 720);
+  assert.equal(entry.metrics.canvas_pixels, 1280 * 720);
+  assert.equal(entry.metrics.dpr, 2);
+  assert.equal(entry.metrics.wasm_heap_mb, 512);
+  assert.equal(entry.metrics.js_heap_mb, 48);
+  assert.equal(entry.metrics.ws_connected, true);
+  assert.equal(entry.metrics.ws_reconnects, 1);
+  assert.equal(entry.metrics.ws_rx_dropped, 2);
+  assert.ok(entry.metrics.fps_avg >= 59 && entry.metrics.fps_avg <= 61);
+
+  monitor.dispose();
+});
+
+test("create_perf_monitor pauses sampling while tab is hidden so resume does not record a stall", () => {
+  let env = make_env();
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 5000,
+    min_samples: 10,
+  });
+
+  monitor.start();
+  env.step_frame(16);
+  for (let i = 0; i < 12; i++) env.step_frame(16);
+
+  // Hide tab -> flushes partial window cleanly.
+  env.scope.document.visibilityState = "hidden";
+  env.dispatch("visibilitychange");
+  assert.equal(env.records.length, 1);
+  assert.equal(env.records[0].metrics.reason, "hidden");
+  assert.equal(env.get_flushes(), 1);
+
+  // Browser fires slow throttled rAFs while hidden (ignored).
+  env.step_frame(1000);
+  env.step_frame(1000);
+
+  // Resume visibility after a 3-second pause.
+  env.scope.document.visibilityState = "visible";
+  env.dispatch("visibilitychange");
+  env.step_frame(3000); // first visible frame resets baseline; NOT counted as 3000ms stall
+  for (let i = 0; i < 15; i++) env.step_frame(16.67);
+
+  let flushed = monitor.flush({reason: "manual", force: true});
+  assert.ok(flushed);
+  assert.equal(flushed.frames, 15);
+  assert.equal(flushed.stalls_100, 0);
+  assert.ok(flushed.ft_max_ms < 20);
+
+  monitor.dispose();
+});
+
+test("create_perf_monitor flushes race_end summary with prior track context on phase transition", () => {
+  let env = make_env();
+  let current = {phase: "race", track_ident: "cocoa_temple", total_karts: 6};
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => current,
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 30000,
+    min_samples: 15,
+  });
+
+  monitor.start();
+  env.step_frame(20);
+  for (let i = 0; i < 8; i++) env.step_frame(20);
+
+  // Transition from race -> results should flush with the race context even with 8 samples (< min_samples).
+  current = {phase: "results", track_ident: "cocoa_temple", total_karts: 6};
+  monitor.onContextChange(current);
+
+  assert.equal(env.records.length, 1);
+  assert.equal(env.records[0].metrics.reason, "race_end");
+  assert.equal(env.records[0].metrics.phase, "race");
+  assert.equal(env.records[0].metrics.track_ident, "cocoa_temple");
+  assert.equal(env.records[0].metrics.frames, 8);
+  assert.equal(env.get_flushes(), 1);
+
+  monitor.dispose();
+});

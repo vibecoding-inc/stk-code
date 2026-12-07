@@ -22,6 +22,7 @@ import {
   probe_motion_sensors,
   recommend_quality,
 } from "/telemetry.js";
+import { create_perf_monitor } from "/perf-telemetry.js";
 import { create_motion_sensor_bridge } from "/motion-sensors.js";
 import { create_keyboard_layout_store } from "/keyboard-layout.js";
 import { create_viewport_tracker } from "/viewport.js";
@@ -155,6 +156,10 @@ async function emit_environment_diagnostics() {
     }
 
     if (telemetry) {
+      telemetry.enrich({
+        webgl_renderer: typeof diag.webgl_renderer === "string" ? diag.webgl_renderer : "",
+        platform_kind: diag.is_mobile ? "mobile" : "desktop",
+      });
       telemetry.record({
         level: "info",
         source: "console",
@@ -722,6 +727,11 @@ async function main() {
     fetch_impl: (...args) => fetch(...args),
     logger: console,
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
+    on_snapshot: (snapshot) => {
+      if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.onContextChange === "function") {
+        globalThis.stkPerfMonitor.onContextChange(snapshot);
+      }
+    },
   });
   globalThis.stkDiscordPresence.loadManifest();
   globalThis.stkDiscordPresence.update({phase: "loading"}, {force: true});
@@ -992,6 +1002,9 @@ async function start_game({connect_to_lobby = false, time_trial = null} = {}) {
       viewport: `${window.innerWidth}x${window.innerHeight}`,
     });
     if (telemetry) telemetry.flush();
+    if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.start === "function") {
+      globalThis.stkPerfMonitor.start();
+    }
     run(launch_args);
     info_container.style.zIndex = 0;
     info_container.style.display = "none";
@@ -1078,6 +1091,21 @@ globalThis.stkKeyboardLayout = create_keyboard_layout_store({
 
 globalThis.stkViewport = create_viewport_tracker({
   global_scope: globalThis,
+});
+
+globalThis.stkPerfMonitor = create_perf_monitor({
+  global_scope: globalThis,
+  get_telemetry: () => telemetry,
+  get_context: () =>
+    globalThis.stkDiscordPresence && typeof globalThis.stkDiscordPresence.getSnapshot === "function"
+      ? globalThis.stkDiscordPresence.getSnapshot()
+      : null,
+  get_canvas: () => Module["canvas"],
+  get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
+  get_lan_stats: () =>
+    globalThis.stkLanBridge && typeof globalThis.stkLanBridge.getStats === "function"
+      ? globalThis.stkLanBridge.getStats()
+      : null,
 });
 
 let scoreboard_sharer = create_scoreboard_sharer({

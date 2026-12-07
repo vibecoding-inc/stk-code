@@ -212,6 +212,7 @@ export function create_discord_presence({
   min_interval_ms = DEFAULT_MIN_INTERVAL_MS,
   logger = console,
   on_lifecycle = () => {},
+  on_snapshot = () => {},
 } = {}) {
   let manifest = null;
   let manifest_promise = null;
@@ -323,6 +324,10 @@ export function create_discord_presence({
     }
     latest_snapshot = snapshot;
     update_timer_anchor(snapshot);
+    try {
+      on_snapshot(snapshot);
+    }
+    catch {}
 
     if (!can_send()) {
       return Promise.resolve(false);
@@ -374,8 +379,13 @@ export function create_discord_presence({
     }
   }
 
+  function getSnapshot() {
+    return latest_snapshot;
+  }
+
   return {
     update,
+    getSnapshot,
     loadManifest,
     dispose,
   };

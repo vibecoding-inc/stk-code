@@ -228,3 +228,81 @@ test("handleTelemetry handles a missing entries array gracefully", {concurrency:
     cap.restore();
   }
 });
+
+test("handleTelemetry stores structured Analytics Engine blobs and doubles for perf entries", {concurrency: false}, async () => {
+  let {env, writes} = make_env();
+  let cap = capture_console();
+  try {
+    let request = telemetry_request({
+      session: "sess-perf",
+      meta: {
+        build_version: "data-v50",
+        quality: "mid",
+        discord_user_id: "user-7",
+        user_agent: "TestAgent/2.0",
+        webgl_renderer: "ANGLE (Intel)",
+        platform_kind: "desktop",
+        memory_mb: 8192,
+        load_ms: 45000,
+      },
+      entries: [
+        {
+          ts: 1712345679000,
+          level: "info",
+          source: "perf",
+          message: "[perf] {\"fps_avg\":58.4}",
+          metrics: {
+            phase: "race",
+            track_ident: "abyss",
+            reason: "periodic",
+            fps_avg: 58.4,
+            ft_p50_ms: 16.7,
+            ft_p95_ms: 22.1,
+            ft_p99_ms: 34.5,
+            ft_max_ms: 68.2,
+            jank_33_pct: 1.5,
+            jank_50_pct: 0.2,
+            stalls_100: 0,
+            wasm_heap_mb: 512.0,
+            canvas_pixels: 921600,
+            frames: 1750,
+          },
+        },
+      ],
+    });
+
+    let response = await handleTelemetry({request, env, ctx: {}});
+    assert.equal(response.status, 204);
+    assert.equal(writes.length, 1);
+
+    let pt = writes[0];
+    assert.equal(pt.blobs[1], "perf");
+    assert.equal(pt.blobs[8], "race");
+    assert.equal(pt.blobs[9], "abyss");
+    assert.equal(pt.blobs[10], "periodic");
+    assert.equal(pt.blobs[11], "ANGLE (Intel)");
+    assert.equal(pt.blobs[12], "desktop");
+    assert.deepEqual(pt.doubles, [
+      1,
+      8192,
+      45000,
+      58.4,
+      16.7,
+      22.1,
+      34.5,
+      68.2,
+      1.5,
+      0.2,
+      0,
+      512,
+      921600,
+      1750,
+    ]);
+    assert.equal(cap.calls.log[0][0].fps_avg, 58.4);
+    assert.equal(cap.calls.log[0][0].phase, "race");
+    assert.equal(cap.calls.log[0][0].track_ident, "abyss");
+  }
+  finally {
+    cap.restore();
+  }
+});

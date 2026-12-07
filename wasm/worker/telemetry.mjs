@@ -19,7 +19,7 @@ const MAX_MESSAGE_BYTES = 2048;
 const MAX_META_FIELD_LENGTH = 256;
 
 const KNOWN_LEVELS = ["log", "info", "warn", "error"];
-const KNOWN_SOURCES = ["engine", "console", "error"];
+const KNOWN_SOURCES = ["engine", "console", "error", "perf"];
 
 function coerce_level(level) {
   return KNOWN_LEVELS.includes(level) ? level : "log";
@@ -66,6 +66,7 @@ function to_iso(ts) {
 }
 
 function finite_or(value, fallback) {
+  if (value === null || value === undefined || value === "") return fallback;
   let n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -107,6 +108,8 @@ export async function handleTelemetry({request, env, ctx}) {
   let quality = clamp_meta_field(meta.quality);
   let discord_user_id = clamp_meta_field(meta.discord_user_id);
   let user_agent = clamp_meta_field(meta.user_agent);
+  let webgl_renderer = clamp_meta_field(meta.webgl_renderer);
+  let platform_kind = clamp_meta_field(meta.platform_kind);
   let memory_mb = finite_or(meta.memory_mb, 0);
   let load_ms = finite_or(meta.load_ms, 0);
 
@@ -122,23 +125,57 @@ export async function handleTelemetry({request, env, ctx}) {
     let source = coerce_source(entry.source);
     let message = truncate(entry.message, MAX_MESSAGE_BYTES);
     let original_ts = to_iso(entry.ts);
+    let metrics =
+      source === "perf" && entry.metrics && typeof entry.metrics === "object" && !Array.isArray(entry.metrics)
+        ? entry.metrics
+        : null;
 
     if (can_write) {
       try {
+        let blobs = [
+          level,
+          source,
+          message,
+          discord_user_id,
+          build_version,
+          quality,
+          user_agent,
+          original_ts,
+        ];
+        let doubles = [1, memory_mb, load_ms];
+
+        // Structured Analytics Engine columns for `source: "perf"` entries so
+        // FPS / frame-time percentiles / jank / memory can be aggregated in SQL
+        // without parsing JSON blobs. Stays within Analytics Engine's 20-blob,
+        // 20-double, 16 KB per-point limits.
+        if (metrics) {
+          blobs.push(
+            clamp_meta_field(metrics.phase),       // blob9
+            clamp_meta_field(metrics.track_ident), // blob10
+            clamp_meta_field(metrics.reason),      // blob11
+            webgl_renderer,                        // blob12
+            platform_kind,                         // blob13
+          );
+          doubles.push(
+            finite_or(metrics.fps_avg, 0),         // double4
+            finite_or(metrics.ft_p50_ms, 0),       // double5
+            finite_or(metrics.ft_p95_ms, 0),       // double6
+            finite_or(metrics.ft_p99_ms, 0),       // double7
+            finite_or(metrics.ft_max_ms, 0),       // double8
+            finite_or(metrics.jank_33_pct, 0),     // double9
+            finite_or(metrics.jank_50_pct, 0),     // double10
+            finite_or(metrics.stalls_100, 0),      // double11
+            finite_or(metrics.wasm_heap_mb, 0),    // double12
+            finite_or(metrics.canvas_pixels, 0),   // double13
+            finite_or(metrics.frames, 0),          // double14
+          );
+        }
+
         // Fire-and-forget: no await, so a slow/failed write never blocks ingest.
         telemetry.writeDataPoint({
           indexes: [session],
-          blobs: [
-            level,
-            source,
-            message,
-            discord_user_id,
-            build_version,
-            quality,
-            user_agent,
-            original_ts,
-          ],
-          doubles: [1, memory_mb, load_ms],
+          blobs,
+          doubles,
         });
       }
       catch {
@@ -158,6 +195,12 @@ export async function handleTelemetry({request, env, ctx}) {
       discord_user_id,
       message,
     };
+    if (metrics) {
+      line.phase = clamp_meta_field(metrics.phase);
+      line.track_ident = clamp_meta_field(metrics.track_ident);
+      line.fps_avg = finite_or(metrics.fps_avg, 0);
+      line.ft_p95_ms = finite_or(metrics.ft_p95_ms, 0);
+    }
     if (level === "error") console.error(line);
     else if (level === "warn") console.warn(line);
     else console.log(line);

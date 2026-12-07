@@ -185,4 +185,10 @@ test("reconnect closes stale socket, clears rx_queue, and establishes a fresh co
   assert.equal(st.connected, false);
   assert.equal(st.lastCloseCode, 1006);
   assert.equal(st.lastCloseReason, "server_restarted");
+
+  let stats = bridge.getStats();
+  assert.equal(stats.connected, false);
+  assert.equal(stats.reconnects, 1);
+  assert.equal(stats.rx_dropped, 0);
+  assert.equal(stats.tx_dropped, 0);
 });

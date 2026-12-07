@@ -10,7 +10,7 @@
 
 let CONSOLE_LEVELS = ["log", "info", "warn", "error"];
 let KNOWN_LEVELS = ["log", "info", "warn", "error"];
-let KNOWN_SOURCES = ["engine", "console", "error"];
+let KNOWN_SOURCES = ["engine", "console", "error", "perf"];
 
 function safe_stringify(value) {
   if (typeof value === "string") return value;
@@ -127,12 +127,16 @@ export function init_telemetry({
   function record(entry) {
     try {
       if (disposed || !entry) return;
-      buffer.push({
+      let item = {
         ts: typeof entry.ts === "number" ? entry.ts : timestamp(),
         level: coerce_level(entry.level),
         source: coerce_source(entry.source),
         message: typeof entry.message === "string" ? entry.message : safe_stringify(entry.message),
-      });
+      };
+      if (entry.metrics && typeof entry.metrics === "object" && !Array.isArray(entry.metrics)) {
+        item.metrics = {...entry.metrics};
+      }
+      buffer.push(item);
       if (buffer.length >= buffer_cap) {
         flush();
       }

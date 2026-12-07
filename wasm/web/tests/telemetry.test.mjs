@@ -855,3 +855,44 @@ test("probe_motion_sensors captures SecurityError and fails open on empty scopes
   assert.equal(empty_report.orientation_events, 0);
   assert.equal(empty_report.motion_events, 0);
 });
+
+test("record accepts source='perf' and preserves structured metrics object", {concurrency: false}, async () => {
+  let {console_impl} = make_console();
+  let {scope} = make_scope();
+  let sent = [];
+  let timer = make_timer();
+
+  let telemetry = init_telemetry({
+    console_impl,
+    global_scope: scope,
+    send_beacon: (url, blob) => {
+      sent.push(blob);
+      return true;
+    },
+    now: () => 2000,
+    generate_id: () => "perf-sess",
+    set_interval: timer.set_interval,
+    clear_interval: timer.clear_interval,
+  });
+
+  telemetry.record({
+    level: "info",
+    source: "perf",
+    message: "[perf] {\"fps_avg\":60}",
+    metrics: {phase: "race", fps_avg: 60, ft_p95_ms: 17.2},
+  });
+  telemetry.flush();
+
+  assert.equal(sent.length, 1);
+  let payload = JSON.parse(await sent[0].text());
+  assert.equal(payload.entries.length, 1);
+  assert.deepEqual(payload.entries[0], {
+    ts: 2000,
+    level: "info",
+    source: "perf",
+    message: "[perf] {\"fps_avg\":60}",
+    metrics: {phase: "race", fps_avg: 60, ft_p95_ms: 17.2},
+  });
+
+  telemetry.dispose();
+});
