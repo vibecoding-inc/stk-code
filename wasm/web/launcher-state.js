@@ -112,10 +112,18 @@ export function needs_ios_motion_permission({
 
 export function describe_launch_mode(pending_tt) {
   if (!pending_tt) {
-    return {kind: "lobby", track_name: "", laps: null, daily_number: null, kart_rule_label: ""};
+    return {
+      kind: "lobby",
+      track_name: "",
+      laps: null,
+      daily_number: null,
+      kart_rule_label: "",
+      watch_best: false,
+    };
   }
   let track_name = pending_tt.track_name || pending_tt.track || "";
   let laps = Number.isFinite(pending_tt.laps) && pending_tt.laps > 0 ? pending_tt.laps : null;
+  let watch_best = Boolean(pending_tt.watch_best);
   if (pending_tt.is_daily && pending_tt.daily_number) {
     return {
       kind: "daily",
@@ -123,6 +131,7 @@ export function describe_launch_mode(pending_tt) {
       laps,
       daily_number: pending_tt.daily_number,
       kart_rule_label: pending_tt.kart_rule_label || "",
+      watch_best,
     };
   }
   return {
@@ -131,5 +140,6 @@ export function describe_launch_mode(pending_tt) {
     laps,
     daily_number: null,
     kart_rule_label: "",
+    watch_best,
   };
 }

@@ -222,6 +222,7 @@ test("describe_launch_mode distinguishes Lobby, Daily Time Trial, and regular Ti
     laps: null,
     daily_number: null,
     kart_rule_label: "",
+    watch_best: false,
   });
 
   assert.deepEqual(
@@ -239,6 +240,7 @@ test("describe_launch_mode distinguishes Lobby, Daily Time Trial, and regular Ti
       laps: 3,
       daily_number: 42,
       kart_rule_label: "Light Karts",
+      watch_best: false,
     }
   );
 
@@ -248,6 +250,7 @@ test("describe_launch_mode distinguishes Lobby, Daily Time Trial, and regular Ti
       track: "black_forest",
       track_name: "Black Forest",
       laps: 3,
+      watch_best: true,
     }),
     {
       kind: "timetrial",
@@ -255,6 +258,7 @@ test("describe_launch_mode distinguishes Lobby, Daily Time Trial, and regular Ti
       laps: 3,
       daily_number: null,
       kart_rule_label: "",
+      watch_best: true,
     }
   );
 });

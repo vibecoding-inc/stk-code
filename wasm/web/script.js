@@ -498,6 +498,7 @@ function render_credits() {
 function get_launch_button_label() {
   let pending_tt = launch_context ? launch_context.time_trial : null;
   let desc = describe_launch_mode(pending_tt);
+  if (desc.watch_best) return i18n.t("launchWatchBest");
   if (desc.kind === "daily") return i18n.t("launchDaily");
   if (desc.kind === "timetrial") return i18n.t("launchTT");
   return i18n.t("launchLobby");
@@ -1308,6 +1309,7 @@ function get_early_loading_label() {
     ? (launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null))
     : preview_time_trial;
   let desc = describe_launch_mode(pending_tt);
+  if (desc.watch_best) return i18n.t("statusWatchBest");
   if (desc.kind === "daily") return i18n.t("statusDaily");
   if (desc.kind === "timetrial") return i18n.t("statusTT");
   return i18n.t("statusEngine");
@@ -1358,7 +1360,7 @@ async function prepare_game() {
 
     if (time_trial && globalThis.stkTimeTrials) {
       set_loading_state({
-        text: i18n.t("statusGhosts"),
+        text: time_trial.watch_best ? i18n.t("statusWatchBest") : i18n.t("statusGhosts"),
         percent: 96,
         indeterminate: true,
       });

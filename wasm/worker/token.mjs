@@ -54,11 +54,14 @@ function is_valid_snowflake(id) {
 
 function format_pending_time_trial(pending, now) {
   if (!pending) return null;
+  let watch_best = pending.launch_mode === "watch_best";
   let is_daily = pending.challenge_type === "daily" && Boolean(pending.day_key);
+  let is_expired = false;
   let daily_meta = {};
   if (is_daily) {
     let {expires_at_ms} = get_daily_window_ms(pending.day_key);
-    if (now >= expires_at_ms) {
+    is_expired = now >= expires_at_ms;
+    if (is_expired && !watch_best) {
       return null;
     }
     let kart_rule_type = pending.kart_rule_type || "any";
@@ -81,6 +84,8 @@ function format_pending_time_trial(pending, now) {
     difficulty: Number(pending.difficulty),
     laps: Number(pending.laps),
     reverse: Boolean(pending.reverse),
+    watch_best,
+    is_expired,
     ...daily_meta,
   };
 }
@@ -110,7 +115,7 @@ export async function handleLaunchPreview({request, env, fetch_impl = fetch, now
   try {
     let result = await env.TIME_TRIALS_DB
       .prepare(
-        `SELECT p.user_id, p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
+        `SELECT p.user_id, p.challenge_id, p.launch_mode, c.track, c.difficulty, c.laps, c.reverse,
                 c.scope_type, c.scope_id,
                 c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
          FROM pending_launches p
@@ -287,7 +292,7 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
           let pending_promise = env.TIME_TRIALS_DB
             ? env.TIME_TRIALS_DB
                 .prepare(
-                  `SELECT p.challenge_id, c.track, c.difficulty, c.laps, c.reverse,
+                  `SELECT p.challenge_id, p.launch_mode, c.track, c.difficulty, c.laps, c.reverse,
                           c.scope_type, c.scope_id,
                           c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
                    FROM pending_launches p

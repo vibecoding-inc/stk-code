@@ -143,12 +143,12 @@ function create_mock_db() {
           else if (norm.startsWith("INSERT INTO pending_launches")) {
             let [
               user_id, channel_id, challenge_id, message_id,
-              interaction_token, token_expires_at, expires_at,
+              interaction_token, token_expires_at, expires_at, launch_mode,
             ] = bound;
             pending_launches.set(`${user_id}|${channel_id}`, {
               user_id, channel_id, challenge_id, message_id,
               interaction_token, token_expires_at, followups_used: 0,
-              expires_at, consumed: 0,
+              expires_at, consumed: 0, launch_mode: launch_mode || "play",
             });
           }
           else if (norm.startsWith("UPDATE pending_launches SET consumed = 1")) {
@@ -188,7 +188,7 @@ function create_mock_db() {
           if (norm.startsWith("SELECT * FROM challenges WHERE challenge_id")) {
             return challenges.get(bound[0]) || null;
           }
-          if (norm.startsWith("SELECT p.challenge_id, c.track")) {
+          if (norm.startsWith("SELECT p.challenge_id, p.launch_mode, c.track") || norm.startsWith("SELECT p.challenge_id, c.track")) {
             let [user_id, channel_id, now] = bound;
             let p = pending_launches.get(`${user_id}|${channel_id}`);
             if (!p || p.consumed !== 0 || p.expires_at <= now) return null;
@@ -196,6 +196,7 @@ function create_mock_db() {
             if (!c) return null;
             return {
               challenge_id: p.challenge_id,
+              launch_mode: p.launch_mode || "play",
               track: c.track,
               difficulty: c.difficulty,
               laps: c.laps,
@@ -469,6 +470,59 @@ test("Full Time Trial flow: /timetrial -> Play button -> /api/token -> submit ->
   let dm_cmd_body = await dm_cmd_resp.json();
   assert.match(dm_cmd_body.data.embeds[0].description, /Alice/);
   assert.match(dm_cmd_body.data.embeds[0].description, /1:24\.231/);
+
+  // 7. Embed includes "Watch Best Run" once a time exists, and clicking it launches watch_best mode.
+  let dm_buttons = dm_cmd_body.data.components[0].components;
+  assert.equal(dm_buttons.length, 2);
+  assert.equal(dm_buttons[0].label, "Play Time Trial");
+  assert.equal(dm_buttons[1].label, "Watch Best Run");
+  assert.ok(dm_buttons[1].custom_id.startsWith("tt:watch:"));
+
+  let watch_click_req = await make_signed_interaction_request(
+    {
+      type: 3,
+      channel_id: "dm_chan_42",
+      token: "dm_watch_tok",
+      user: {id: "user_1", username: "alice", global_name: "Alice"},
+      data: {custom_id: dm_buttons[1].custom_id},
+    },
+    keys
+  );
+  let watch_click_resp = await handleInteractions({request: watch_click_req, env});
+  let watch_click_body = await watch_click_resp.json();
+  assert.equal(watch_click_body.type, 12); // LAUNCH_ACTIVITY
+
+  let watch_tok_resp = await handleTokenExchange({
+    request: new Request("https://example.workers.dev/api/token", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({code: "oauth_code_watch", instance_id: "inst_dm_watch"}),
+    }),
+    env,
+    fetch_impl: async (url) => {
+      if (url === "https://discord.com/api/oauth2/token") {
+        return new Response(JSON.stringify({access_token: "discord_at_1"}), {status: 200});
+      }
+      if (url === "https://discord.com/api/v10/users/@me") {
+        return new Response(JSON.stringify({id: "user_1", username: "alice", global_name: "Alice"}), {status: 200});
+      }
+      if (url.includes("/activity-instances/inst_dm_watch")) {
+        return new Response(
+          JSON.stringify({
+            instance_id: "inst_dm_watch",
+            users: ["user_1"],
+            location: {channel_id: "dm_chan_42"},
+          }),
+          {status: 200}
+        );
+      }
+      return new Response("Not Found", {status: 404});
+    },
+  });
+  let watch_tok_body = await watch_tok_resp.json();
+  assert.ok(watch_tok_body.pending_time_trial);
+  assert.equal(watch_tok_body.pending_time_trial.watch_best, true);
+  assert.equal(watch_tok_body.pending_time_trial.is_expired, false);
 });
 
 test("register_commands preserves Discord PRIMARY_ENTRY_POINT (type 4) command during global bulk PUT", async () => {

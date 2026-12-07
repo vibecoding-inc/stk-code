@@ -115,7 +115,14 @@ export function create_time_trials_bridge({
       throw new Error(`Failed to fetch Time Trial challenge (${resp.status}): ${err_text}`);
     }
     let data = await resp.json();
-    let ghosts = Array.isArray(data.ghosts) ? data.ghosts : [];
+    let pending = get_pending();
+    let watch_best = Boolean(pending && pending.watch_best);
+    let is_expired = Boolean(
+      (data.challenge && data.challenge.is_expired) ||
+      (pending && pending.is_expired)
+    );
+    let raw_ghosts = Array.isArray(data.ghosts) ? data.ghosts : [];
+    let ghosts = watch_best && is_expired ? raw_ghosts.slice(0, 1) : raw_ghosts;
 
     let fs = get_fs();
     let ghost_files = [];
@@ -214,6 +221,8 @@ export function create_time_trials_bridge({
       challenge: data.challenge,
       total_players: data.total_players || 0,
       leaderboard: data.leaderboard || [],
+      watch_best,
+      is_expired,
       self_user_id,
       self_name,
       self_avatar,

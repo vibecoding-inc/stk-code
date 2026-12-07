@@ -479,8 +479,26 @@ export function build_challenge_embed(challenge, {entries, total_players}, optio
 }
 
 export function build_challenge_components(challenge_id, options = {}) {
+  let has_runs = Boolean(options && options.has_runs);
+
   if (options && options.is_daily) {
-    if (options.read_only) return [];
+    if (options.read_only) {
+      if (!has_runs || !options.day_key) return [];
+      return [
+        {
+          type: 1, // Action Row
+          components: [
+            {
+              type: 2, // Button
+              style: 2, // Secondary (Grey)
+              label: "Watch Winning Run",
+              emoji: {name: "▶️"},
+              custom_id: `tt:watch_daily:${options.day_key}`,
+            },
+          ],
+        },
+      ];
+    }
     let buttons = [
       {
         type: 2, // Button
@@ -491,6 +509,17 @@ export function build_challenge_components(challenge_id, options = {}) {
         disabled: Boolean(options.disabled),
       },
     ];
+    if (has_runs) {
+      buttons.push({
+        type: 2, // Button
+        style: 2, // Secondary (Grey)
+        label: options.disabled ? "Watch Winning Run" : "Watch Best Run",
+        emoji: {name: "▶️"},
+        custom_id: options.disabled && options.day_key
+          ? `tt:watch_daily:${options.day_key}`
+          : `tt:watch:${challenge_id}`,
+      });
+    }
     if (options.day_key) {
       let prev_day = shift_day_key(options.day_key, -1);
       buttons.push({
@@ -509,18 +538,28 @@ export function build_challenge_components(challenge_id, options = {}) {
     ];
   }
 
+  let buttons = [
+    {
+      type: 2, // Button
+      style: 1, // Primary (Blurple)
+      label: "Play Time Trial",
+      emoji: {name: "🏁"},
+      custom_id: `tt:play:${challenge_id}`,
+    },
+  ];
+  if (has_runs) {
+    buttons.push({
+      type: 2, // Button
+      style: 2, // Secondary (Grey)
+      label: "Watch Best Run",
+      emoji: {name: "▶️"},
+      custom_id: `tt:watch:${challenge_id}`,
+    });
+  }
   return [
     {
       type: 1, // Action Row
-      components: [
-        {
-          type: 2, // Button
-          style: 1, // Primary (Blurple)
-          label: "Play Time Trial",
-          emoji: {name: "🏁"},
-          custom_id: `tt:play:${challenge_id}`,
-        },
-      ],
+      components: buttons,
     },
   ];
 }
@@ -593,7 +632,10 @@ async function refresh_challenge_embeds({
   let app_id = env.DISCORD_CLIENT_ID;
   let bot_token = env.DISCORD_BOT_TOKEN;
   let is_daily = is_daily_challenge(challenge);
-  let component_opts = is_daily ? {is_daily: true, day_key: challenge.day_key} : undefined;
+  let has_runs = Boolean(leaderboard && leaderboard.total_players > 0);
+  let component_opts = is_daily
+    ? {is_daily: true, day_key: challenge.day_key, has_runs}
+    : {has_runs};
   let podium_image_url = await ensure_podium_image({
     env,
     challenge,
@@ -956,6 +998,7 @@ async function handleGetChallenge({request, env, challenge_id}) {
     difficulty: challenge.difficulty,
     laps: challenge.laps,
     reverse: Boolean(challenge.reverse),
+    is_expired: false,
   };
   if (is_daily) {
     let kart_rule_type = challenge.kart_rule_type || "any";
@@ -967,6 +1010,7 @@ async function handleGetChallenge({request, env, challenge_id}) {
     challenge_payload.daily_number = get_daily_number(challenge.day_key);
     challenge_payload.day_key = challenge.day_key;
     challenge_payload.expires_at_ms = expires_at_ms;
+    challenge_payload.is_expired = now >= expires_at_ms;
     challenge_payload.kart_rule_type = kart_rule_type;
     challenge_payload.kart_rule_value = kart_rule_value;
     challenge_payload.kart_rule_label = kart_rule_label;

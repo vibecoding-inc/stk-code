@@ -287,3 +287,53 @@ test("time-trials bridge re-reads HEAPU8 after _malloc triggers memory growth", 
   assert.equal(calls[0].status, 200);
   assert.equal(calls[0].payload.challenge.track, "abyss");
 });
+
+test("time-trials bridge propagates watch_best/is_expired and downloads only #1 ghost for expired watch launches", async () => {
+  let fs = create_mock_fs();
+  let wasm = create_mock_wasm();
+  let fetched = [];
+  let fetch_impl = async (url) => {
+    fetched.push(url);
+    if (url.includes("/api/timetrials/challenges/d_old")) {
+      return new Response(
+        JSON.stringify({
+          challenge: {
+            challenge_id: "d_old",
+            track: "mines",
+            difficulty: 2,
+            laps: 2,
+            reverse: false,
+            is_daily: true,
+            is_expired: true,
+            daily_number: 5,
+            day_key: "2026-12-01",
+          },
+          total_players: 2,
+          leaderboard: [],
+          ghosts: [
+            {run_id: "r_best", user_id: "u1", display_name: "Champ", url: "/api/timetrials/runs/r_best/replay"},
+            {run_id: "r_second", user_id: "u2", display_name: "RunnerUp", url: "/api/timetrials/runs/r_second/replay"},
+          ],
+        }),
+        {status: 200}
+      );
+    }
+    return new Response(new TextEncoder().encode("version: 4\n"), {status: 200});
+  };
+
+  let bridge = create_time_trials_bridge({
+    fetch_impl,
+    get_session_token: () => "jwt-token",
+    get_pending: () => ({challenge_id: "d_old", watch_best: true, is_expired: true}),
+    get_fs: () => fs,
+    get_module: () => wasm.module,
+    get_heap_u8: () => wasm.heap,
+  });
+
+  await bridge.fetchChallengeAndGhosts("d_old");
+  let prepared = JSON.parse(bridge.getPreparedChallengeJson());
+  assert.equal(prepared.watch_best, true);
+  assert.equal(prepared.is_expired, true);
+  assert.deepEqual(prepared.ghost_files, ["/tmp/tt_ghosts/r_best.replay"]);
+  assert.equal(fetched.some((u) => u.includes("r_second")), false);
+});

@@ -195,12 +195,12 @@ function create_daily_mock_db() {
           else if (norm.startsWith("INSERT INTO pending_launches")) {
             let [
               user_id, channel_id, challenge_id, message_id,
-              interaction_token, token_expires_at, expires_at,
+              interaction_token, token_expires_at, expires_at, launch_mode,
             ] = bound;
             pending_launches.set(`${user_id}|${channel_id}`, {
               user_id, channel_id, challenge_id, message_id,
               interaction_token, token_expires_at, followups_used: 0,
-              expires_at, consumed: 0,
+              expires_at, consumed: 0, launch_mode: launch_mode || "play",
             });
           }
           else if (norm.startsWith("UPDATE pending_launches SET consumed = 1")) {
@@ -301,7 +301,7 @@ function create_daily_mock_db() {
             let sub = daily_subscriptions.get(bound[0]);
             return sub ? {announce_first: sub.announce_first} : null;
           }
-          if (norm.startsWith("SELECT p.challenge_id, c.track")) {
+          if (norm.startsWith("SELECT p.challenge_id, p.launch_mode, c.track") || norm.startsWith("SELECT p.challenge_id, c.track")) {
             let [user_id, channel_id, now] = bound;
             let p = pending_launches.get(`${user_id}|${channel_id}`);
             if (!p || p.consumed !== 0 || p.expires_at <= now) return null;
@@ -309,6 +309,7 @@ function create_daily_mock_db() {
             if (!c) return null;
             return {
               challenge_id: p.challenge_id,
+              launch_mode: p.launch_mode || "play",
               track: c.track,
               difficulty: c.difficulty,
               laps: c.laps,
@@ -681,7 +682,68 @@ test("/daily day:yesterday and Yesterday's Results button return read-only/ephem
   let yest_body = await (await handleInteractions({request: yest_req, env, now_ms})).json();
   assert.match(yest_body.data.embeds[0].title, /Daily #2.*Final Results/);
   assert.match(yest_body.data.embeds[0].description, /Alice/);
-  assert.deepEqual(yest_body.data.components, []);
+  // Past Daily with runs exposes a Watch Winning Run button (no Play button)
+  assert.equal(yest_body.data.components.length, 1);
+  assert.equal(yest_body.data.components[0].components.length, 1);
+  assert.equal(yest_body.data.components[0].components[0].label, "Watch Winning Run");
+  assert.equal(yest_body.data.components[0].components[0].custom_id, "tt:watch_daily:2026-12-02");
+
+  // Clicking Watch Winning Run on expired Daily launches Activity in watch_best mode
+  let watch_req = await make_signed_interaction(
+    {
+      type: 3,
+      token: "t_watch",
+      guild_id: "g1",
+      channel_id: "c1",
+      member: {user: {id: "u1", username: "alice", global_name: "Alice"}},
+      data: {custom_id: "tt:watch_daily:2026-12-02"},
+    },
+    kp
+  );
+  let watch_body = await (await handleInteractions({request: watch_req, env, now_ms})).json();
+  assert.equal(watch_body.type, 12); // LAUNCH_ACTIVITY
+
+  // Token exchange allows expired Daily when launch_mode is watch_best
+  let watch_tok_env = {
+    ...env,
+    DISCORD_CLIENT_ID: "app_1",
+    DISCORD_CLIENT_SECRET: "sec_1",
+    DISCORD_BOT_TOKEN: "bot_1",
+    JWT_SECRET: "super-secret-jwt-key-at-least-32-chars!!",
+  };
+  let watch_tok_req = new Request("https://example.workers.dev/api/token", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({code: "c_watch", instance_id: "inst_watch"}),
+  });
+  let watch_tok_resp = await handleTokenExchange({
+    request: watch_tok_req,
+    env: watch_tok_env,
+    now_ms,
+    fetch_impl: async (url) => {
+      if (String(url).includes("/oauth2/token")) {
+        return new Response(JSON.stringify({access_token: "at_1"}), {status: 200});
+      }
+      if (String(url).includes("/users/@me/guilds/")) {
+        return new Response(JSON.stringify({nick: "Alice"}), {status: 200});
+      }
+      if (String(url).includes("/users/@me")) {
+        return new Response(JSON.stringify({id: "u1", username: "alice", global_name: "Alice"}), {status: 200});
+      }
+      if (String(url).includes("/activity-instances/")) {
+        return new Response(
+          JSON.stringify({users: ["u1"], location: {guild_id: "g1", channel_id: "c1"}}),
+          {status: 200}
+        );
+      }
+      return new Response("Not Found", {status: 404});
+    },
+  });
+  let watch_tok_body = await watch_tok_resp.json();
+  assert.ok(watch_tok_body.pending_time_trial);
+  assert.equal(watch_tok_body.pending_time_trial.watch_best, true);
+  assert.equal(watch_tok_body.pending_time_trial.is_expired, true);
+  assert.equal(watch_tok_body.pending_time_trial.day_key, "2026-12-02");
 
   // Clicking Yesterday's Results button returns ephemeral embed (flags: 64)
   let btn_req = await make_signed_interaction(

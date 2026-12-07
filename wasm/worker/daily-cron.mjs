@@ -117,6 +117,7 @@ export async function handleDailyCron({
                 is_daily: true,
                 day_key: yesterday,
                 disabled: true,
+                has_runs: yesterday_lb.total_players > 0,
               }),
             },
             fetch_impl,
@@ -142,7 +143,12 @@ export async function handleDailyCron({
                 podium_image_url: yesterday_podium_url,
               }),
             ],
-            components: [],
+            components: build_challenge_components(yesterday_challenge.challenge_id, {
+              is_daily: true,
+              day_key: yesterday,
+              read_only: true,
+              has_runs: yesterday_lb.total_players > 0,
+            }),
           },
           fetch_impl,
         });
@@ -200,6 +206,7 @@ export async function handleDailyCron({
           components: build_challenge_components(new_challenge_id, {
             is_daily: true,
             day_key: today,
+            has_runs: today_lb.total_players > 0,
           }),
         },
         fetch_impl,

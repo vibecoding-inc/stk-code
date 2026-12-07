@@ -593,6 +593,7 @@ export async function handleInteractions({
         components = build_challenge_components(challenge_id, {
           is_daily: true,
           day_key: daily_cfg.day_key,
+          has_runs: leaderboard.total_players > 0,
         });
       }
       else {
@@ -611,7 +612,12 @@ export async function handleInteractions({
           kart_rule_value: daily_cfg.kart_rule_value,
         };
         embed_options = {is_final: true};
-        components = [];
+        components = build_challenge_components(challenge.challenge_id, {
+          is_daily: true,
+          day_key: daily_cfg.day_key,
+          read_only: true,
+          has_runs: leaderboard.total_players > 0,
+        });
       }
 
       let public_origin = new URL(request.url).origin;
@@ -712,7 +718,9 @@ export async function handleInteractions({
     });
 
     let public_origin = new URL(request.url).origin;
-    let components = build_challenge_components(challenge_id);
+    let components = build_challenge_components(challenge_id, {
+      has_runs: leaderboard.total_players > 0,
+    });
     let podium_image_url = await resolve_podium_image_for_interaction({
       env,
       ctx,
@@ -797,6 +805,12 @@ export async function handleInteractions({
       };
       let is_final = day_key < today;
       let public_origin = new URL(request.url).origin;
+      let result_components = build_challenge_components(virtual_challenge.challenge_id, {
+        is_daily: true,
+        day_key,
+        read_only: true,
+        has_runs: leaderboard.total_players > 0,
+      });
       let podium_image_url = await resolve_podium_image_for_interaction({
         env,
         ctx,
@@ -804,7 +818,7 @@ export async function handleInteractions({
         leaderboard,
         public_origin,
         interaction_token: interaction.token,
-        components: [],
+        components: result_components,
         embed_options: {is_final},
         podium_wait_ms,
         fetch_impl,
@@ -819,44 +833,37 @@ export async function handleInteractions({
               podium_image_url,
             }),
           ],
+          components: result_components,
           flags: 64, // Ephemeral
         },
       });
     }
 
-    if (!custom_id.startsWith("tt:play:")) {
+    let is_play = custom_id.startsWith("tt:play:");
+    let is_watch = custom_id.startsWith("tt:watch:");
+    let is_watch_daily = custom_id.startsWith("tt:watch_daily:");
+
+    if (!is_play && !is_watch && !is_watch_daily) {
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {content: "Unknown button action.", flags: 64},
       });
     }
 
-    let challenge_id = custom_id.slice("tt:play:".length).trim();
+    let launch_mode = is_play ? "play" : "watch_best";
+    let challenge_id = is_play
+      ? custom_id.slice("tt:play:".length).trim()
+      : (is_watch ? custom_id.slice("tt:watch:".length).trim() : "");
+    let watch_day_key = is_watch_daily
+      ? custom_id.slice("tt:watch_daily:".length).trim()
+      : "";
     let user = get_interaction_user(interaction);
     let scope = get_interaction_scope(interaction);
     let message_id = interaction.message && interaction.message.id ? String(interaction.message.id) : null;
     let interaction_token = String(interaction.token || "");
 
-    if (env.TIME_TRIALS_DB && user && scope && challenge_id) {
+    if (env.TIME_TRIALS_DB && user && scope && (challenge_id || watch_day_key)) {
       let now = now_ms;
-
-      let existing_challenge = await env.TIME_TRIALS_DB
-        .prepare("SELECT * FROM challenges WHERE challenge_id = ?")
-        .bind(challenge_id)
-        .first();
-
-      if (existing_challenge && is_daily_challenge(existing_challenge)) {
-        let {expires_at_ms} = get_daily_window_ms(existing_challenge.day_key);
-        if (now >= expires_at_ms) {
-          return json_response({
-            type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
-            data: {
-              content: "⏰ That Daily Time Trial has ended! Run `/daily` to play today's challenge.",
-              flags: 64,
-            },
-          });
-        }
-      }
 
       await upsert_user(env.TIME_TRIALS_DB, user, now);
       await ensure_scope_member(env.TIME_TRIALS_DB, {
@@ -868,18 +875,136 @@ export async function handleInteractions({
         update_guild_profile: scope.scope_type === "guild",
       }, now);
 
-      // Persist message_id and fresh interaction_token on the challenge so secondary refreshes work.
-      if (message_id) {
-        await env.TIME_TRIALS_DB
+      if (is_watch_daily) {
+        let today = get_vienna_day_key(now);
+        if (!is_valid_day_key(watch_day_key) || watch_day_key > today) {
+          return json_response({
+            type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: {content: "Invalid Daily replay date.", flags: 64},
+          });
+        }
+        let lb = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+          scope_type: scope.scope_type,
+          scope_id: scope.scope_id,
+          day_key: watch_day_key,
+          limit: 1,
+        });
+        if (!lb || lb.total_players <= 0) {
+          return json_response({
+            type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: {content: "No runs were recorded for that Daily challenge yet.", flags: 64},
+          });
+        }
+        let existing_daily = await env.TIME_TRIALS_DB
           .prepare(
-            `UPDATE challenges
-             SET message_id = COALESCE(message_id, ?),
-                 interaction_token = ?,
-                 token_expires_at = ?
-             WHERE challenge_id = ?`
+            `SELECT challenge_id FROM challenges
+             WHERE scope_type = ? AND scope_id = ?
+               AND challenge_type = 'daily' AND day_key = ?
+             ORDER BY created_at DESC
+             LIMIT 1`
           )
-          .bind(message_id, interaction_token, now + INTERACTION_TOKEN_TTL_MS, challenge_id)
-          .run();
+          .bind(scope.scope_type, scope.scope_id, watch_day_key)
+          .first();
+        if (existing_daily && existing_daily.challenge_id) {
+          challenge_id = String(existing_daily.challenge_id);
+        }
+        else {
+          let daily_cfg = await generate_daily_challenge(watch_day_key);
+          challenge_id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+          await env.TIME_TRIALS_DB
+            .prepare(
+              `INSERT INTO challenges (
+                 challenge_id, scope_type, scope_id, channel_id, message_id,
+                 track, difficulty, laps, reverse, created_by, created_at,
+                 interaction_token, token_expires_at,
+                 challenge_type, day_key, kart_rule_type, kart_rule_value
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              challenge_id,
+              scope.scope_type,
+              scope.scope_id,
+              scope.channel_id,
+              null,
+              daily_cfg.track,
+              daily_cfg.difficulty,
+              daily_cfg.laps,
+              daily_cfg.reverse ? 1 : 0,
+              user.user_id,
+              now,
+              null,
+              0,
+              "daily",
+              watch_day_key,
+              daily_cfg.kart_rule_type,
+              daily_cfg.kart_rule_value
+            )
+            .run();
+        }
+      }
+      else {
+        let existing_challenge = await env.TIME_TRIALS_DB
+          .prepare("SELECT * FROM challenges WHERE challenge_id = ?")
+          .bind(challenge_id)
+          .first();
+
+        if (is_play && existing_challenge && is_daily_challenge(existing_challenge)) {
+          let {expires_at_ms} = get_daily_window_ms(existing_challenge.day_key);
+          if (now >= expires_at_ms) {
+            return json_response({
+              type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: {
+                content: "⏰ That Daily Time Trial has ended! Run `/daily` to play today's challenge.",
+                flags: 64,
+              },
+            });
+          }
+        }
+
+        if (is_watch) {
+          if (!existing_challenge) {
+            return json_response({
+              type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: {content: "Challenge not found.", flags: 64},
+            });
+          }
+          let lb = is_daily_challenge(existing_challenge)
+            ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+                scope_type: scope.scope_type,
+                scope_id: scope.scope_id,
+                day_key: existing_challenge.day_key,
+                limit: 1,
+              })
+            : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
+                scope_type: scope.scope_type,
+                scope_id: scope.scope_id,
+                track: existing_challenge.track,
+                difficulty: existing_challenge.difficulty,
+                laps: existing_challenge.laps,
+                reverse: Boolean(existing_challenge.reverse),
+                limit: 1,
+              });
+          if (!lb || lb.total_players <= 0) {
+            return json_response({
+              type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: {content: "No runs recorded yet to watch!", flags: 64},
+            });
+          }
+        }
+
+        // Persist message_id and fresh interaction_token on the challenge so secondary refreshes work.
+        if (is_play && message_id) {
+          await env.TIME_TRIALS_DB
+            .prepare(
+              `UPDATE challenges
+               SET message_id = COALESCE(message_id, ?),
+                   interaction_token = ?,
+                   token_expires_at = ?
+               WHERE challenge_id = ?`
+            )
+            .bind(message_id, interaction_token, now + INTERACTION_TOKEN_TTL_MS, challenge_id)
+            .run();
+        }
       }
 
       // Record pending launch handoff for (user_id, channel_id).
@@ -887,8 +1012,8 @@ export async function handleInteractions({
         .prepare(
           `INSERT INTO pending_launches (
              user_id, channel_id, challenge_id, message_id,
-             interaction_token, token_expires_at, followups_used, expires_at, consumed
-           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0)
+             interaction_token, token_expires_at, followups_used, expires_at, consumed, launch_mode
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?)
            ON CONFLICT(user_id, channel_id) DO UPDATE SET
              challenge_id = excluded.challenge_id,
              message_id = excluded.message_id,
@@ -896,7 +1021,8 @@ export async function handleInteractions({
              token_expires_at = excluded.token_expires_at,
              followups_used = 0,
              expires_at = excluded.expires_at,
-             consumed = 0`
+             consumed = 0,
+             launch_mode = excluded.launch_mode`
         )
         .bind(
           user.user_id,
@@ -905,7 +1031,8 @@ export async function handleInteractions({
           message_id,
           interaction_token,
           now + INTERACTION_TOKEN_TTL_MS,
-          now + PENDING_LAUNCH_TTL_MS
+          now + PENDING_LAUNCH_TTL_MS,
+          launch_mode
         )
         .run();
     }
