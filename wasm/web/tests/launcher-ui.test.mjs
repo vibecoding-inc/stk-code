@@ -115,6 +115,11 @@ test("all launcher translations cover every English key and avoid middle-dot/bul
   for (let bad of ["\u00b7", "\u2022", "&middot;", "&bull;", "&#183;"]) {
     assert.ok(!index_html.includes(bad), `Forbidden dot '${bad}' found in index.html`);
   }
+  assert.match(
+    index_html,
+    /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/,
+    "index.html must enforce [hidden] { display: none !important; } so flex/inline-flex components stay hidden"
+  );
 });
 
 test("create_translator interpolates placeholders and falls back cleanly", () => {
