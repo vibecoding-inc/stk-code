@@ -2616,10 +2616,18 @@ int main(int argc, char *argv[])
                 PlayerManager::get()->enforceCurrentPlayer();
             }
             NetworkConfig::get()->unsetNetworking();
-            KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
-            s->setMultiplayer(false);
-            s->setFromOverworld(false);
-            s->push();
+            if (WasmTimeTrialBridge::get()->shouldStartInWatchMode() &&
+                WasmTimeTrialBridge::get()->startWatchBestReplay())
+            {
+                // Started directly in Watch Best replay mode from Discord embed.
+            }
+            else
+            {
+                KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+                s->setMultiplayer(false);
+                s->setFromOverworld(false);
+                s->push();
+            }
         }
         else if (!UserConfigParams::m_no_start_screen)
         {

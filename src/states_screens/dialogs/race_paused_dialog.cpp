@@ -160,18 +160,26 @@ RacePausedDialog::RacePausedDialog(const float percentWidth,
         }
         else
         {
-            getWidget<IconButtonWidget>("backbtn")->setLabel(_("Back to Race"));
+            bool tt_watching = WasmTimeTrialBridge::get()->isChallengeMode() &&
+                               RaceManager::get()->isWatchingReplay();
+            getWidget<IconButtonWidget>("backbtn")->setLabel(
+                tt_watching ? _("Back to Replay") : _("Back to Race"));
             if (!NetworkConfig::get()->isNetworking())
             {
                 if (getWidget<IconButtonWidget>("newrace"))
                 {
                     getWidget<IconButtonWidget>("newrace")->setLabel(
-                        WasmTimeTrialBridge::get()->isChallengeMode()
-                            ? _("Change Kart")
-                            : _("Setup New Race"));
+                        tt_watching
+                            ? _("Race Now")
+                            : (WasmTimeTrialBridge::get()->isChallengeMode()
+                                ? _("Change Kart")
+                                : _("Setup New Race")));
                 }
                 if (getWidget<IconButtonWidget>("restart"))
-                    getWidget<IconButtonWidget>("restart")->setLabel(_("Restart Race"));
+                {
+                    getWidget<IconButtonWidget>("restart")->setLabel(
+                        tt_watching ? _("Watch Again") : _("Restart Race"));
+                }
             }
             if (getWidget<IconButtonWidget>("exit"))
                 getWidget<IconButtonWidget>("exit")->setLabel(_("Exit Race"));
@@ -275,6 +283,15 @@ void RacePausedDialog::loadedFromFile()
         GUIEngine::RibbonWidget* choice_ribbon =
             getWidget<GUIEngine::RibbonWidget>("choiceribbon");
         choice_ribbon->deleteChild("exit");
+        if (WasmTimeTrialBridge::get()->isChallengeMode() &&
+            RaceManager::get()->isWatchingReplay())
+        {
+            choice_ribbon->deleteChild("endrace");
+            if (WasmTimeTrialBridge::get()->isExpired())
+            {
+                choice_ribbon->deleteChild("newrace");
+            }
+        }
     }
 
     // Remove all extraneous buttons in benchmark mode
@@ -429,13 +446,25 @@ GUIEngine::EventPropagation
         }
         else if (selection == "restart")
         {
+            bool tt_watching = WasmTimeTrialBridge::get()->isChallengeMode() &&
+                               RaceManager::get()->isWatchingReplay();
             ModalDialog::dismiss();
             World::getWorld()->scheduleUnpause();
-            RaceManager::get()->rerunRace();
+            if (tt_watching)
+            {
+                RaceManager::get()->exitRace();
+                WasmTimeTrialBridge::get()->startWatchBestReplay();
+            }
+            else
+            {
+                RaceManager::get()->rerunRace();
+            }
             return GUIEngine::EVENT_BLOCK;
         }
         else if (selection == "newrace")
         {
+            bool tt_watching = WasmTimeTrialBridge::get()->isChallengeMode() &&
+                               RaceManager::get()->isWatchingReplay();
             ModalDialog::dismiss();
             if (NetworkConfig::get()->isNetworking())
             {
@@ -450,10 +479,19 @@ GUIEngine::EventPropagation
                 World::getWorld()->scheduleUnpause();
                 RaceManager::get()->exitRace();
                 RaceManager::get()->setAIKartOverride("");
-                KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
-                s->setMultiplayer(false);
-                s->setFromOverworld(false);
-                StateManager::get()->resetAndGoToScreen(s);
+                if (tt_watching &&
+                    !WasmTimeTrialBridge::get()->isExpired() &&
+                    WasmTimeTrialBridge::get()->hasSelectedKart())
+                {
+                    WasmTimeTrialBridge::get()->startChallengeRace();
+                }
+                else
+                {
+                    KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+                    s->setMultiplayer(false);
+                    s->setFromOverworld(false);
+                    StateManager::get()->resetAndGoToScreen(s);
+                }
             }
             else
             {

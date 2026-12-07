@@ -196,7 +196,12 @@ WasmTimeTrialBridge::WasmTimeTrialBridge()
       m_next_req_id(1),
       m_pending_refresh_req_id(0),
       m_pending_submit_req_id(0),
-      m_refresh_in_flight(false)
+      m_refresh_in_flight(false),
+      m_start_in_watch_mode(false),
+      m_is_expired(false),
+      m_has_selected_kart(false),
+      m_has_submitted_run(false),
+      m_pending_refresh_action(REFRESH_NONE)
 {
 }   // WasmTimeTrialBridge
 
@@ -245,6 +250,8 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     bool rev = false;
     bool is_daily = false;
     int daily_number = 0;
+    bool watch_best = false;
+    bool is_expired = false;
     std::string day_key;
     std::string kart_rule_type = "any";
     std::string kart_rule_value;
@@ -254,6 +261,8 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     extractJsonBool(json, "reverse", rev);
     extractJsonBool(json, "is_daily", is_daily);
     extractJsonInt(json, "daily_number", daily_number);
+    extractJsonBool(json, "watch_best", watch_best);
+    extractJsonBool(json, "is_expired", is_expired);
     extractJsonString(json, "day_key", day_key);
     extractJsonString(json, "kart_rule_type", kart_rule_type);
     extractJsonString(json, "kart_rule_value", kart_rule_value);
@@ -280,6 +289,8 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     m_reverse = rev;
     m_is_daily = is_daily;
     m_daily_number = daily_number;
+    m_start_in_watch_mode = watch_best;
+    m_is_expired = is_expired;
     m_day_key = std::move(day_key);
     m_kart_rule_type = kart_rule_type.empty() ? "any" : std::move(kart_rule_type);
     m_kart_rule_value = std::move(kart_rule_value);
@@ -394,6 +405,8 @@ void WasmTimeTrialBridge::startChallengeRace()
     }
     rp->setActiveReplayFiles(active_indices);
 
+    m_has_selected_kart = true;
+
     RaceManager::get()->setMajorMode(RaceManager::MAJOR_MODE_SINGLE);
     RaceManager::get()->setMinorMode(RaceManager::MINOR_MODE_TIME_TRIAL);
     RaceManager::get()->setDifficulty((RaceManager::Difficulty)m_difficulty);
@@ -420,6 +433,91 @@ void WasmTimeTrialBridge::startChallengeRace()
 }   // startChallengeRace
 
 // ----------------------------------------------------------------------------
+bool WasmTimeTrialBridge::startWatchBestReplay()
+{
+#ifndef SERVER_ONLY
+    if (!m_challenge_mode || m_ghost_files.empty())
+        return false;
+
+    if (!ReplayPlay::get())
+        ReplayPlay::create();
+
+    ReplayPlay* rp = ReplayPlay::get();
+    rp->clearReplayFileList();
+    DiscordAvatarManager::get()->clearReplayMappings();
+
+    if (!m_self_user_id.empty())
+    {
+        DiscordAvatarManager::get()->registerUser(
+            m_self_user_id, m_self_name, m_self_avatar);
+    }
+
+    std::vector<unsigned int> active_indices;
+    std::string best_display_name;
+    for (size_t i = 0; i < m_ghost_files.size(); i++)
+    {
+        const std::string& path = m_ghost_files[i];
+        if (!rp->addReplayFile(path, /*custom_replay*/ true))
+        {
+            Log::warn("WasmTimeTrialBridge",
+                      "Failed to load best replay file '%s'.", path.c_str());
+            continue;
+        }
+        active_indices.push_back(rp->getNumReplayFile() - 1);
+        std::string uid = i < m_ghost_user_ids.size() ? m_ghost_user_ids[i] : "";
+        std::string name = i < m_ghost_names.size() ? m_ghost_names[i] : "";
+        std::string avatar = i < m_ghost_avatars.size() ? m_ghost_avatars[i] : "";
+        best_display_name = name;
+        if (!uid.empty())
+        {
+            DiscordAvatarManager::get()->registerUser(uid, name, avatar);
+            DiscordAvatarManager::get()->registerReplayControllerName(
+                path, "<@" + uid + ">");
+        }
+        else if (!name.empty())
+        {
+            DiscordAvatarManager::get()->registerReplayControllerName(path, name);
+        }
+        break;
+    }
+
+    if (active_indices.empty())
+        return false;
+
+    rp->setActiveReplayFiles(active_indices);
+    if (rp->getNumGhostKart() == 0)
+        return false;
+
+    RaceManager::get()->setMajorMode(RaceManager::MAJOR_MODE_SINGLE);
+    RaceManager::get()->setMinorMode(RaceManager::MINOR_MODE_TIME_TRIAL);
+    RaceManager::get()->setDifficulty((RaceManager::Difficulty)m_difficulty);
+    RaceManager::get()->setReverseTrack(m_reverse);
+    RaceManager::get()->setRecordRace(false);
+    RaceManager::get()->setWatchingReplay(true);
+    RaceManager::get()->setRaceGhostKarts(true);
+
+    if (PlayerManager::getCurrentPlayer())
+        PlayerManager::getCurrentPlayer()->setCurrentChallenge("");
+
+    RaceManager::get()->startWatchingReplay(m_track, m_laps);
+
+    if (!best_display_name.empty())
+    {
+        MessageQueue::add(MessageQueue::MT_GENERIC,
+                          _("Watching best run: %s",
+                            StringUtils::utf8ToWide(best_display_name)));
+    }
+    else
+    {
+        MessageQueue::add(MessageQueue::MT_GENERIC, _("Watching best run"));
+    }
+    return true;
+#else
+    return false;
+#endif
+}   // startWatchBestReplay
+
+// ----------------------------------------------------------------------------
 void WasmTimeTrialBridge::submitCompletedRun(const std::string& replay_full_path,
                                              const std::string& kart_ident,
                                              float kart_color,
@@ -428,6 +526,7 @@ void WasmTimeTrialBridge::submitCompletedRun(const std::string& replay_full_path
 {
 #ifdef __EMSCRIPTEN__
     if (!m_challenge_mode || m_challenge_id.empty()) return;
+    m_has_submitted_run = true;
 
     FILE* fd = FileUtils::fopenU8Path(replay_full_path, "rb");
     if (!fd)
@@ -487,18 +586,23 @@ void WasmTimeTrialBridge::submitCompletedRun(const std::string& replay_full_path
 }   // submitCompletedRun
 
 // ----------------------------------------------------------------------------
-void WasmTimeTrialBridge::refreshGhostsAndRestart()
+void WasmTimeTrialBridge::requestGhostRefresh(PendingRefreshAction action)
 {
 #ifndef SERVER_ONLY
     if (!m_challenge_mode) return;
     if (m_refresh_in_flight) return;
+
+    m_pending_refresh_action = action;
 
 #ifdef __EMSCRIPTEN__
     m_refresh_in_flight = true;
     uint32_t req_id = m_next_req_id++;
     m_pending_refresh_req_id = req_id;
 
-    MessageQueue::add(MessageQueue::MT_GENERIC, _("Loading latest ghosts..."));
+    MessageQueue::add(MessageQueue::MT_GENERIC,
+                      action == REFRESH_WATCH_BEST
+                          ? _("Loading best replay...")
+                          : _("Loading latest ghosts..."));
 
     EM_ASM({
         if (globalThis.stkTimeTrials &&
@@ -513,12 +617,40 @@ void WasmTimeTrialBridge::refreshGhostsAndRestart()
         }
     }, req_id, m_challenge_id.c_str());
 #else
-    StateManager::get()->popMenu();
-    RaceManager::get()->exitRace();
-    startChallengeRace();
+    if (action == REFRESH_WATCH_BEST)
+    {
+        if (m_ghost_files.empty())
+        {
+            MessageQueue::add(MessageQueue::MT_ERROR, _("No replay available yet."));
+            return;
+        }
+        StateManager::get()->popMenu();
+        RaceManager::get()->exitRace();
+        startWatchBestReplay();
+    }
+    else
+    {
+        StateManager::get()->popMenu();
+        RaceManager::get()->exitRace();
+        startChallengeRace();
+    }
 #endif
+#else
+    (void)action;
 #endif
+}   // requestGhostRefresh
+
+// ----------------------------------------------------------------------------
+void WasmTimeTrialBridge::refreshGhostsAndRestart()
+{
+    requestGhostRefresh(REFRESH_START_RACE);
 }   // refreshGhostsAndRestart
+
+// ----------------------------------------------------------------------------
+void WasmTimeTrialBridge::refreshGhostsAndWatchBest()
+{
+    requestGhostRefresh(REFRESH_WATCH_BEST);
+}   // refreshGhostsAndWatchBest
 
 // ----------------------------------------------------------------------------
 void WasmTimeTrialBridge::onGhostsReady(uint32_t req_id, int http_status,
@@ -527,12 +659,17 @@ void WasmTimeTrialBridge::onGhostsReady(uint32_t req_id, int http_status,
 #ifndef SERVER_ONLY
     if (req_id != m_pending_refresh_req_id) return;
     m_refresh_in_flight = false;
+    PendingRefreshAction action = m_pending_refresh_action;
+    m_pending_refresh_action = REFRESH_NONE;
 
     if (http_status == 200 && !json.empty())
     {
         extractJsonString(json, "self_user_id", m_self_user_id);
         extractJsonString(json, "self_name", m_self_name);
         extractJsonString(json, "self_avatar", m_self_avatar);
+        bool is_expired = m_is_expired;
+        if (extractJsonBool(json, "is_expired", is_expired))
+            m_is_expired = is_expired;
         std::vector<std::string> ghosts;
         if (extractJsonStringArray(json, "ghost_files", ghosts))
         {
@@ -546,6 +683,22 @@ void WasmTimeTrialBridge::onGhostsReady(uint32_t req_id, int http_status,
             extractJsonStringArray(json, "ghost_avatars", m_ghost_avatars);
             extractJsonStringArray(json, "ghost_is_self", m_ghost_is_self);
         }
+    }
+
+    if (action == REFRESH_WATCH_BEST)
+    {
+        if (m_ghost_files.empty())
+        {
+            MessageQueue::add(MessageQueue::MT_ERROR, _("No replay available yet."));
+            return;
+        }
+        StateManager::get()->popMenu();
+        RaceManager::get()->exitRace();
+        if (!startWatchBestReplay())
+        {
+            MessageQueue::add(MessageQueue::MT_ERROR, _("Could not load best replay."));
+        }
+        return;
     }
 
     StateManager::get()->popMenu();

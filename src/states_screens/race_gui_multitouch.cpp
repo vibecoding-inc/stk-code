@@ -34,6 +34,7 @@ using namespace irr;
 #include "karts/abstract_kart.hpp"
 #include "karts/controller/kart_control.hpp"
 #include "network/protocols/client_lobby.hpp"
+#include "race/race_manager.hpp"
 #include "states_screens/race_gui_base.hpp"
 
 #include <IrrlichtDevice.h>
@@ -164,8 +165,13 @@ void RaceGUIMultitouch::init()
                                         "android/steering_wheel_mask_down.png");
 
     auto cl = LobbyProtocol::get<ClientLobby>();
-    
-    if (cl && cl->isSpectator())
+
+    if (RaceManager::get()->isWatchingReplay())
+    {
+        createReplayWatchGUI();
+        m_is_spectator_mode = true;
+    }
+    else if (cl && cl->isSpectator())
     {
         createSpectatorGUI();
         m_is_spectator_mode = true;
@@ -326,6 +332,32 @@ void RaceGUIMultitouch::createSpectatorGUI()
                     int(left_padding + margin * 4 + btn_size * 3), int(h_bottom - margin - btn_size),
                     int(btn_size), int(btn_size), onCustomButtonPress);
 } // createSpectatorGUI
+
+//-----------------------------------------------------------------------------
+/** Minimal touch HUD for watch-only replay mode: only exposes Pause so
+ *  mobile players get an unobstructed replay view and can jump to Race Now.
+ */
+void RaceGUIMultitouch::createReplayWatchGUI()
+{
+    if (m_device == NULL)
+        return;
+
+    const float scale = UserConfigParams::m_multitouch_scale;
+    const int h = irr_driver->getActualScreenSize().Height;
+    const int top_padding = std::max(0, (int)irr_driver->getDevice()->getTopPadding());
+    const float btn_size = 0.125f * h * scale;
+    const float margin = 0.075f * h * scale;
+    const float margin_top = 0.3f * h;
+    const float small_ratio = 0.75f;
+    const float btn_small_size = small_ratio * btn_size;
+    const float margin_small = small_ratio * margin;
+
+    m_height = 0;
+
+    m_device->addButton(BUTTON_ESCAPE,
+                        int(margin_top), int(top_padding + margin_small),
+                        int(btn_small_size), int(btn_small_size));
+} // createReplayWatchGUI
 
 //-----------------------------------------------------------------------------
 /** Callback function when custom button is pressed

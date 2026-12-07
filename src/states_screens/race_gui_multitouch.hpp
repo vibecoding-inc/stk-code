@@ -66,6 +66,7 @@ private:
     void init();
     void createRaceGUI();
     void createSpectatorGUI();
+    void createReplayWatchGUI();
     void close();
     static void onCustomButtonPress(unsigned int button_id, bool pressed);
 

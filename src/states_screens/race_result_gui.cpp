@@ -334,20 +334,74 @@ void RaceResultGUI::enableAllButtons()
     }
 
     // Discord Activity Time Trial challenge mode:
-    // Retry (refreshes latest ghosts), Change Kart, Share — no Quit button.
+    // - After racing: Restart, Change Kart, Watch Best, Share.
+    // - After watching a replay: Race Now (if active), Watch Again, Change Kart (if selected), Share.
     if (WasmTimeTrialBridge::get()->isChallengeMode())
     {
-        right->setLabel(_("Restart"));
-        right->setImage("gui/icons/restart.png");
-        right->setVisible(true);
-        operations->select("right", PLAYER_ID_GAME_MASTER);
+        WasmTimeTrialBridge* tt = WasmTimeTrialBridge::get();
+        if (RaceManager::get()->isWatchingReplay())
+        {
+            if (tt->isExpired())
+            {
+                right->setLabel(_("Watch Again"));
+                right->setImage("gui/icons/restart.png");
+                right->setVisible(true);
+                operations->select("right", PLAYER_ID_GAME_MASTER);
 
-        middle->setLabel(_("Change Kart"));
-        middle->setImage("gui/icons/main_race.png");
-        middle->setVisible(true);
+                middle->setVisible(false);
+                middle->setFocusable(false);
+                left->setVisible(false);
+                left->setFocusable(false);
+            }
+            else
+            {
+                right->setLabel(_("Race Now"));
+                right->setImage("gui/icons/main_race.png");
+                right->setVisible(true);
+                operations->select("right", PLAYER_ID_GAME_MASTER);
 
-        left->setVisible(false);
-        left->setFocusable(false);
+                middle->setLabel(_("Watch Again"));
+                middle->setImage("gui/icons/restart.png");
+                middle->setVisible(true);
+
+                if (tt->hasSelectedKart())
+                {
+                    left->setLabel(_("Change Kart"));
+                    left->setImage("gui/icons/karts.png");
+                    left->setVisible(true);
+                    left->setFocusable(true);
+                }
+                else
+                {
+                    left->setVisible(false);
+                    left->setFocusable(false);
+                }
+            }
+        }
+        else
+        {
+            right->setLabel(_("Restart"));
+            right->setImage("gui/icons/restart.png");
+            right->setVisible(true);
+            operations->select("right", PLAYER_ID_GAME_MASTER);
+
+            middle->setLabel(_("Change Kart"));
+            middle->setImage("gui/icons/main_race.png");
+            middle->setVisible(true);
+
+            if (tt->hasBestReplay())
+            {
+                left->setLabel(_("Watch Best"));
+                left->setImage("gui/icons/mode_ghost.png");
+                left->setVisible(true);
+                left->setFocusable(true);
+            }
+            else
+            {
+                left->setVisible(false);
+                left->setFocusable(false);
+            }
+        }
 
         updateShareButton();
         return;
@@ -587,19 +641,69 @@ void RaceResultGUI::eventCallback(GUIEngine::Widget* widget,
         // Discord Activity Time Trial challenge mode
         if (WasmTimeTrialBridge::get()->isChallengeMode())
         {
-            if (action == "right")
+            WasmTimeTrialBridge* tt = WasmTimeTrialBridge::get();
+            bool watching = RaceManager::get()->isWatchingReplay();
+            if (watching)
             {
-                WasmTimeTrialBridge::get()->refreshGhostsAndRestart();
+                if (tt->isExpired())
+                {
+                    if (action == "right")
+                    {
+                        tt->refreshGhostsAndWatchBest();
+                    }
+                }
+                else if (action == "right")
+                {
+                    if (tt->hasSelectedKart())
+                    {
+                        tt->refreshGhostsAndRestart();
+                    }
+                    else
+                    {
+                        StateManager::get()->popMenu();
+                        RaceManager::get()->exitRace();
+                        RaceManager::get()->setAIKartOverride("");
+                        KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+                        s->setMultiplayer(false);
+                        s->setFromOverworld(false);
+                        StateManager::get()->resetAndGoToScreen(s);
+                    }
+                }
+                else if (action == "middle")
+                {
+                    tt->refreshGhostsAndWatchBest();
+                }
+                else if (action == "left" && tt->hasSelectedKart())
+                {
+                    StateManager::get()->popMenu();
+                    RaceManager::get()->exitRace();
+                    RaceManager::get()->setAIKartOverride("");
+                    KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+                    s->setMultiplayer(false);
+                    s->setFromOverworld(false);
+                    StateManager::get()->resetAndGoToScreen(s);
+                }
             }
-            else if (action == "middle")
+            else
             {
-                StateManager::get()->popMenu();
-                RaceManager::get()->exitRace();
-                RaceManager::get()->setAIKartOverride("");
-                KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
-                s->setMultiplayer(false);
-                s->setFromOverworld(false);
-                StateManager::get()->resetAndGoToScreen(s);
+                if (action == "right")
+                {
+                    tt->refreshGhostsAndRestart();
+                }
+                else if (action == "middle")
+                {
+                    StateManager::get()->popMenu();
+                    RaceManager::get()->exitRace();
+                    RaceManager::get()->setAIKartOverride("");
+                    KartSelectionScreen* s = OfflineKartSelectionScreen::getInstance();
+                    s->setMultiplayer(false);
+                    s->setFromOverworld(false);
+                    StateManager::get()->resetAndGoToScreen(s);
+                }
+                else if (action == "left" && tt->hasBestReplay())
+                {
+                    tt->refreshGhostsAndWatchBest();
+                }
             }
             return;
         }

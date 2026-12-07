@@ -62,10 +62,23 @@ private:
     uint32_t                 m_pending_refresh_req_id;
     uint32_t                 m_pending_submit_req_id;
     bool                     m_refresh_in_flight;
+    bool                     m_start_in_watch_mode;
+    bool                     m_is_expired;
+    bool                     m_has_selected_kart;
+    bool                     m_has_submitted_run;
+
+    enum PendingRefreshAction
+    {
+        REFRESH_NONE = 0,
+        REFRESH_START_RACE,
+        REFRESH_WATCH_BEST,
+    };
+    PendingRefreshAction     m_pending_refresh_action;
 
     WasmTimeTrialBridge();
 
     void parsePreparedJson(const std::string& json);
+    void requestGhostRefresh(PendingRefreshAction action);
 
 public:
     static WasmTimeTrialBridge* get();
@@ -76,6 +89,16 @@ public:
     bool isChallengeMode() const { return m_challenge_mode; }
     bool isDailyChallenge() const { return m_challenge_mode && m_is_daily; }
     bool isRefreshInFlight() const { return m_refresh_in_flight; }
+    bool hasBestReplay() const
+    {
+        return m_challenge_mode && (!m_ghost_files.empty() || m_has_submitted_run);
+    }
+    bool shouldStartInWatchMode() const
+    {
+        return m_challenge_mode && m_start_in_watch_mode && !m_ghost_files.empty();
+    }
+    bool isExpired() const { return m_challenge_mode && m_is_expired; }
+    bool hasSelectedKart() const { return m_has_selected_kart; }
 
     const std::string& getChallengeId() const { return m_challenge_id; }
     const std::string& getTrack() const { return m_track; }
@@ -97,6 +120,9 @@ public:
     /** Loads all downloaded ghosts into ReplayPlay and starts the Time Trial. */
     void startChallengeRace();
 
+    /** Loads only the #1 fastest ghost into ReplayPlay and starts watch-only replay. */
+    bool startWatchBestReplay();
+
     /** Uploads a finished Time Trial .replay file to the Worker API. */
     void submitCompletedRun(const std::string& replay_full_path,
                             const std::string& kart_ident,
@@ -106,6 +132,9 @@ public:
 
     /** Requests updated ghosts from the Worker API and restarts the race. */
     void refreshGhostsAndRestart();
+
+    /** Requests updated ghosts from the Worker API and launches Watch Best mode. */
+    void refreshGhostsAndWatchBest();
 
     /** Internal callbacks invoked from JS via EMSCRIPTEN_KEEPALIVE entrypoints. */
     void onGhostsReady(uint32_t req_id, int http_status, const std::string& json);
