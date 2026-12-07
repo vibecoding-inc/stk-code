@@ -54,6 +54,7 @@ function invoke_cpp_json_callback(module, heap_u8, fn_name, req_id, http_status,
   if (!ptr) return false;
   try {
     let heap = typeof heap_u8 === "function" ? heap_u8() : heap_u8;
+    if (!heap) return false;
     heap.set(json_bytes, ptr);
     heap[ptr + json_bytes.length] = 0;
     module[fn_name](req_id, http_status, ptr);

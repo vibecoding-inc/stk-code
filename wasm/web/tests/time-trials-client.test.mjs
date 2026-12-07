@@ -240,3 +240,50 @@ test("fetchChallengeAndGhosts preserves Daily metadata and requestSubmitRun forw
   assert.equal(wasm.calls[0].status, 410);
   assert.equal(wasm.calls[0].payload.error, "daily_expired");
 });
+
+test("time-trials bridge re-reads HEAPU8 after _malloc triggers memory growth", async () => {
+  let fs = create_mock_fs();
+  let current_heap = new Uint8Array(4096);
+  let calls = [];
+  let decoder = new TextDecoder();
+
+  let module = {
+    _malloc(size) {
+      // Simulate wasmMemory.grow(): replace current_heap with a new larger view.
+      current_heap = new Uint8Array(64 * 1024);
+      return 32768;
+    },
+    _free() {},
+    _stk_tt_on_ghosts_ready(req_id, status, json_ptr) {
+      let end = json_ptr;
+      while (end < current_heap.length && current_heap[end] !== 0) end++;
+      calls.push({req_id, status, payload: JSON.parse(decoder.decode(current_heap.subarray(json_ptr, end)))});
+    },
+  };
+
+  let fetch_impl = async () =>
+    new Response(
+      JSON.stringify({
+        challenge: {challenge_id: "ch_grow", track: "abyss", difficulty: 2, laps: 1, reverse: false},
+        total_players: 0,
+        leaderboard: [],
+        ghosts: [],
+      }),
+      {status: 200}
+    );
+
+  let bridge = create_time_trials_bridge({
+    fetch_impl,
+    get_session_token: () => "jwt-token",
+    get_fs: () => fs,
+    get_module: () => module,
+    get_heap_u8: () => current_heap,
+  });
+
+  bridge.requestRefreshGhosts(5, "ch_grow");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].req_id, 5);
+  assert.equal(calls[0].status, 200);
+  assert.equal(calls[0].payload.challenge.track, "abyss");
+});

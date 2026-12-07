@@ -2111,6 +2111,15 @@ void initRest()
 
     if (!track_manager->getTrack(UserConfigParams::m_last_track))
         UserConfigParams::m_last_track.revertToDefaults();
+    // In single-track WASM launches (Time Trial / Daily), the default track
+    // ("olivermath") may not be unpacked into /data/tracks; fall back to the
+    // first available loaded track so RaceManager starts with a valid ident.
+    if (!track_manager->getTrack(UserConfigParams::m_last_track) &&
+        track_manager->getNumberOfTracks() > 0)
+    {
+        UserConfigParams::m_last_track =
+            track_manager->getTrack(0)->getIdent();
+    }
 
     RaceManager::get()->setTrack(UserConfigParams::m_last_track);
 

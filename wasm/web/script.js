@@ -1744,6 +1744,10 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+function get_live_heap_u8() {
+  return typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8);
+}
+
 // ============================================================
 // Early Discord Auth & UI Context Boot (Parallel with WASM)
 // ============================================================
@@ -1921,7 +1925,7 @@ async function run_early_discord_boot() {
       if (!token || !instance_id) return null;
       return {access_token: token, instance_id};
     },
-    get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
+    get_heap_u8: get_live_heap_u8,
     logger: console,
   });
 
@@ -2011,18 +2015,21 @@ async function main() {
       let alloc = Module && Module._stk_reconnect_alloc;
       let free = Module && Module._stk_reconnect_free;
       let fn = Module && Module[fn_name];
-      let heap = typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8);
       if (typeof fn !== "function") return;
       if (!text) {
         if (arg1 === undefined) fn(req_id, 0);
         else fn(req_id, arg1, 0);
         return;
       }
-      if (typeof alloc !== "function" || typeof free !== "function" || !heap) return;
+      if (typeof alloc !== "function" || typeof free !== "function") return;
       let bytes = new TextEncoder().encode(String(text));
       let ptr = alloc(bytes.length + 1);
       if (!ptr) return;
       try {
+        // Re-read HEAPU8 *after* alloc() because ALLOW_MEMORY_GROWTH can
+        // replace the underlying ArrayBuffer during allocation.
+        let heap = get_live_heap_u8();
+        if (!heap) return;
         heap.set(bytes, ptr);
         heap[ptr + bytes.length] = 0;
         if (arg1 === undefined) fn(req_id, ptr);
@@ -2073,7 +2080,7 @@ async function main() {
     get_session_token: () => globalThis.discordSessionToken || null,
     get_guild_member: () => globalThis.discordGuildMember || null,
     get_module: () => Module,
-    get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
+    get_heap_u8: get_live_heap_u8,
     logger: console,
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
     on_participants: (participants) => {
@@ -2091,7 +2098,7 @@ async function main() {
     get_pending: () => globalThis.stkPendingTimeTrial || null,
     get_fs: () => (typeof FS !== "undefined" ? FS : null),
     get_module: () => Module,
-    get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
+    get_heap_u8: get_live_heap_u8,
     gzip_impl: (bytes) => pako.gzip(bytes),
     ungzip_impl: (bytes) => pako.ungzip(bytes),
     avatar_cache: globalThis.stkDiscordAvatars,
@@ -2170,7 +2177,7 @@ globalThis.stkPerfMonitor = create_perf_monitor({
       ? globalThis.stkDiscordPresence.getSnapshot()
       : null,
   get_canvas: () => Module["canvas"],
-  get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
+  get_heap_u8: get_live_heap_u8,
   get_lan_stats: () =>
     globalThis.stkLanBridge && typeof globalThis.stkLanBridge.getStats === "function"
       ? globalThis.stkLanBridge.getStats()

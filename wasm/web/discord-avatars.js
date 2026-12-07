@@ -299,6 +299,7 @@ function push_user_to_cpp(module, get_heap_u8, {user_id, display_name, avatar_pa
 
   try {
     let heap = typeof get_heap_u8 === "function" ? get_heap_u8() : get_heap_u8;
+    if (!heap) return false;
     heap.set(id_bytes, id_ptr);
     heap[id_ptr + id_bytes.length] = 0;
     heap.set(d_bytes, d_ptr);

@@ -118,9 +118,12 @@ if(EMSCRIPTEN)
 
     # STK renders through Irrlicht -> SDL2 on the browser main thread via
     # Emscripten's EGL/WebGL2 backend.
+    # Start with a modest 128 MB linear heap and grow dynamically up to 1024 MB
+    # instead of reserving 768 MB up front, preventing OOM/jetsam kills on mobile
+    # and iOS Discord WebViews while still supporting high-quality tracks.
     # Keep --profiling-funcs so browser & telemetry stack traces include C++
     # function names (lightweight WASM `name` section, no DWARF bloat).
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SOURCE_DIR}/wasm/prefix/lib/ -sENVIRONMENT=web -lidbfs.js -lwebsocket.js -sASSERTIONS=1 -sSTACK_SIZE=30000000 -sMIN_WEBGL_VERSION=2 -sFULL_ES2 -sFULL_ES3 -sGL_FFP_ONLY -sUSE_SDL_MIXER=2 -lopenal -sINITIAL_MEMORY=768MB -sWASM_BIGINT -lcrypto -msimd128 -fwasm-exceptions --profiling-funcs")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SOURCE_DIR}/wasm/prefix/lib/ -sENVIRONMENT=web -lidbfs.js -lwebsocket.js -sASSERTIONS=1 -sSTACK_SIZE=30000000 -sMIN_WEBGL_VERSION=2 -sFULL_ES2 -sFULL_ES3 -sGL_FFP_ONLY -sUSE_SDL_MIXER=2 -lopenal -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=1024MB -sWASM_BIGINT -lcrypto -msimd128 -fwasm-exceptions --profiling-funcs")
 
     if(CMAKE_BUILD_TYPE MATCHES Debug)
         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --profiling")
