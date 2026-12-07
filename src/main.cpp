@@ -1930,16 +1930,6 @@ void initRest()
                 return 0;
             return globalThis.stkMotionSensors.getSavedControlMode() | 0;
         });
-        int saved_horizon_roll = EM_ASM_INT({
-            if (!globalThis.stkMotionSensors ||
-                typeof globalThis.stkMotionSensors.getSavedGyroHorizonRoll !== "function")
-                return -1;
-            return globalThis.stkMotionSensors.getSavedGyroHorizonRoll() | 0;
-        });
-        if (saved_horizon_roll == 0 || saved_horizon_roll == 1)
-        {
-            UserConfigParams::m_multitouch_gyro_horizon_roll = (saved_horizon_roll == 1);
-        }
         bool gyro_available = device->isGyroscopeAvailable() &&
             device->isAccelerometerAvailable();
 
@@ -1960,7 +1950,6 @@ void initRest()
                  (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE && !gyro_available))
         {
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            UserConfigParams::m_multitouch_auto_acceleration = true;
             Log::info("main", "Mobile touch controls initialized to steering wheel "
                       "(gyro_available=%d).", gyro_available ? 1 : 0);
         }
@@ -2530,43 +2519,7 @@ int main(int argc, char *argv[])
             {
                 irr_driver->getDevice()->setWindowMinimumSize(480, 480);
             }
-            #ifdef __EMSCRIPTEN__
-            {
-                IrrlichtDevice* dev = irr_driver->getDevice();
-                if (dev->supportsTouchDevice())
-                {
-                    if (dev->isGyroscopeAvailable() &&
-                        dev->isAccelerometerAvailable())
-                    {
-                        int saved_mode = EM_ASM_INT({
-                            if (!globalThis.stkMotionSensors ||
-                                typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
-                                return 0;
-                            return globalThis.stkMotionSensors.getSavedControlMode() | 0;
-                        });
-                        if (saved_mode == MULTITOUCH_CONTROLS_UNDEFINED)
-                        {
-                            InitAndroidDialog* init_android = new InitAndroidDialog(0.8f, 0.8f);
-                            GUIEngine::DialogQueue::get()->pushDialog(init_android);
-                        }
-                    }
-                }
-                else
-                {
-                    int saved_layout = EM_ASM_INT({
-                        if (!globalThis.stkKeyboardLayout ||
-                            typeof globalThis.stkKeyboardLayout.getSavedLayout !== "function")
-                            return 0;
-                        return globalThis.stkKeyboardLayout.getSavedLayout() | 0;
-                    });
-                    if (saved_layout == KEYBOARD_LAYOUT_UNDEFINED)
-                    {
-                        InitKeyboardDialog* init_keyboard = new InitKeyboardDialog(0.8f, 0.7f);
-                        GUIEngine::DialogQueue::get()->pushDialog(init_keyboard);
-                    }
-                }
-            }
-            #elif defined(MOBILE_STK)
+            #if defined(MOBILE_STK) && !defined(__EMSCRIPTEN__)
             if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_UNDEFINED)
             {
                 bool android_tv = false;

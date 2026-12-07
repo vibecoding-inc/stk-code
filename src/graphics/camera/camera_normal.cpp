@@ -239,15 +239,6 @@ void CameraNormal::getCameraSettings(float *above_kart, float *cam_angle,
             *sideway             = -m_rotation_range*dampened_steer*0.5f;
             *smoothing           = UserConfigParams::m_camera_forward_smoothing;
             *cam_roll_angle      = 0.0f;
-            if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE &&
-                UserConfigParams::m_multitouch_gyro_horizon_roll)
-            {
-                MultitouchDevice* device = input_manager->getDeviceManager()->getMultitouchDevice();
-                if (device)
-                {
-                    *cam_roll_angle = device->getOrientation();
-                }
-            }
             break;
         }   // CM_FALLING
     case CM_REVERSE: // Same as CM_NORMAL except it looks backwards
@@ -258,15 +249,6 @@ void CameraNormal::getCameraSettings(float *above_kart, float *cam_angle,
             *distance   = UserConfigParams::m_camera_backward_distance;
             *smoothing  = false;
             *cam_roll_angle = 0.0f;
-            if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE &&
-                UserConfigParams::m_multitouch_gyro_horizon_roll)
-            {
-                MultitouchDevice* device = input_manager->getDeviceManager()->getMultitouchDevice();
-                if (device)
-                {
-                    *cam_roll_angle = -device->getOrientation();
-                }
-            }
             break;
         }
     case CM_CLOSEUP: // Lower to the ground and closer to the kart
@@ -279,15 +261,6 @@ void CameraNormal::getCameraSettings(float *above_kart, float *cam_angle,
             *distance   = -0.5f*m_distance;
             *smoothing  = false;
             *cam_roll_angle = 0.0f;
-            if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE &&
-                UserConfigParams::m_multitouch_gyro_horizon_roll)
-            {
-                MultitouchDevice* device = input_manager->getDeviceManager()->getMultitouchDevice();
-                if (device)
-                {
-                    *cam_roll_angle = -device->getOrientation();
-                }
-            }
             break;
         }
     case CM_LEADER_MODE:

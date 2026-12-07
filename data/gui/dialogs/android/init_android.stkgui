@@ -16,18 +16,6 @@
 
             <spacer height="4%" width="10"/>
 
-            <div width="100%" height="12%" align="center" layout="horizontal-row">
-                <label align="center" text_align="left" text="Auto acceleration"/>
-                <spacer width="10"/>
-                <checkbox width="7%" height="100%" id="auto_acceleration"/>
-            </div>
-
-            <div width="100%" height="12%" align="center" layout="horizontal-row">
-                <label align="center" text_align="left" text="Horizon roll"/>
-                <spacer width="10"/>
-                <checkbox width="7%" height="100%" id="gyro_horizon_roll"/>
-            </div>
-
             <label width="100%" text="You can change this anytime in the pause menu." text_align="center" word_wrap="true"/>
 
         </box>

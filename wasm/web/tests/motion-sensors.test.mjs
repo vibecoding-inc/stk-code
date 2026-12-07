@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   CONTROL_MODE_STORAGE_KEY,
-  HORIZON_ROLL_STORAGE_KEY,
   create_motion_sensor_bridge,
   detect_chromium_engine,
   detect_ios_device,
@@ -333,15 +332,4 @@ test("bridge persists steering wheel and gyroscope control mode in localStorage"
   });
   assert.equal(broken_bridge.getSavedControlMode(), 0);
   assert.equal(broken_bridge.setSavedControlMode(3), false);
-
-  // Horizon roll preference persistence
-  assert.equal(bridge.getSavedGyroHorizonRoll(), -1);
-  assert.equal(bridge.setSavedGyroHorizonRoll(false), true);
-  assert.equal(store.get(HORIZON_ROLL_STORAGE_KEY), "0");
-  assert.equal(bridge.getSavedGyroHorizonRoll(), 0);
-  assert.equal(bridge.setSavedGyroHorizonRoll(true), true);
-  assert.equal(store.get(HORIZON_ROLL_STORAGE_KEY), "1");
-  assert.equal(bridge.getSavedGyroHorizonRoll(), 1);
-  assert.equal(broken_bridge.getSavedGyroHorizonRoll(), -1);
-  assert.equal(broken_bridge.setSavedGyroHorizonRoll(true), false);
 });

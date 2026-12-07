@@ -77,9 +77,6 @@ void MultitouchSettingsDialog::beforeAddingWidgets()
         CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
         assert(gyroscope != NULL);
         gyroscope->setActive(false);
-        CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
-        assert(horizon_roll != NULL);
-        horizon_roll->setActive(false);
     }
     
     if (StateManager::get()->getGameState() == GUIEngine::INGAME_MENU)
@@ -144,11 +141,6 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
         }
 
-        if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL)
-            UserConfigParams::m_multitouch_auto_acceleration = getWidget<CheckBoxWidget>("auto_acceleration")->getState();
-        else if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
-            UserConfigParams::m_multitouch_gyro_horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll")->getState();
-
         MultitouchDevice* touch_device = input_manager->getDeviceManager()->
                                                         getMultitouchDevice();
 
@@ -173,11 +165,6 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
                     globalThis.stkMotionSensors.setSavedControlMode($0);
             }, (int)UserConfigParams::m_multitouch_controls);
         }
-        EM_ASM({
-            if (globalThis.stkMotionSensors &&
-                typeof globalThis.stkMotionSensors.setSavedGyroHorizonRoll === "function")
-                globalThis.stkMotionSensors.setSavedGyroHorizonRoll($0 != 0);
-        }, UserConfigParams::m_multitouch_gyro_horizon_roll ? 1 : 0);
 #endif
 
         ModalDialog::dismiss();
@@ -191,11 +178,9 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         UserConfigParams::m_multitouch_controls.revertToDefaults();
         UserConfigParams::m_multitouch_scale.revertToDefaults();
         UserConfigParams::m_multitouch_sensitivity_x.revertToDefaults();
-        UserConfigParams::m_multitouch_gyro_horizon_roll.revertToDefaults();
     
 #ifdef __EMSCRIPTEN__
         UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-        UserConfigParams::m_multitouch_auto_acceleration = true;
         if (StateManager::get()->getGameState() != GUIEngine::INGAME_MENU)
         {
             UserConfigParams::m_multitouch_draw_gui = true;
@@ -220,11 +205,6 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
         assert(gyroscope != NULL);
         gyroscope->setState(false);
-        getWidget<CheckBoxWidget>("auto_acceleration")->setState(false);
-        CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
-        assert(horizon_roll != NULL);
-        horizon_roll->setState(false);
-        horizon_roll->setActive(false);
     }
     else if (eventSource == "gyroscope")
     {
@@ -232,20 +212,9 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         assert(accelerometer != NULL);
         CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
         assert(gyroscope != NULL);
-        CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
-        assert(horizon_roll != NULL);
         if (gyroscope->getState())
         {
             accelerometer->setState(false);
-            getWidget<CheckBoxWidget>("auto_acceleration")->setState(false);
-            horizon_roll->setActive(true);
-            horizon_roll->setState(UserConfigParams::m_multitouch_gyro_horizon_roll);
-        }
-        else
-        {
-            horizon_roll->setState(false);
-            horizon_roll->setActive(false);
-            getWidget<CheckBoxWidget>("auto_acceleration")->setState(UserConfigParams::m_multitouch_auto_acceleration);
         }
     }
 
@@ -290,25 +259,6 @@ void MultitouchSettingsDialog::updateValues()
     CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
     assert(gyroscope != NULL);
     gyroscope->setState(UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE);
-
-    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL)
-        getWidget<CheckBoxWidget>("auto_acceleration")->setState(UserConfigParams::m_multitouch_auto_acceleration);
-    else
-        getWidget<CheckBoxWidget>("auto_acceleration")->setState(false);
-
-    CheckBoxWidget* horizon_roll = getWidget<CheckBoxWidget>("gyro_horizon_roll");
-    assert(horizon_roll != NULL);
-    if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE &&
-        gyroscope->isActivated())
-    {
-        horizon_roll->setActive(true);
-        horizon_roll->setState(UserConfigParams::m_multitouch_gyro_horizon_roll);
-    }
-    else
-    {
-        horizon_roll->setState(false);
-        horizon_roll->setActive(false);
-    }
 }
 
 // -----------------------------------------------------------------------------
