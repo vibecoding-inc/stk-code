@@ -157,17 +157,23 @@ export async function handleTelemetry({request, env, ctx}) {
             platform_kind,                         // blob13
           );
           doubles.push(
-            finite_or(metrics.fps_avg, 0),         // double4
-            finite_or(metrics.ft_p50_ms, 0),       // double5
-            finite_or(metrics.ft_p95_ms, 0),       // double6
-            finite_or(metrics.ft_p99_ms, 0),       // double7
-            finite_or(metrics.ft_max_ms, 0),       // double8
-            finite_or(metrics.jank_33_pct, 0),     // double9
-            finite_or(metrics.jank_50_pct, 0),     // double10
-            finite_or(metrics.stalls_100, 0),      // double11
-            finite_or(metrics.wasm_heap_mb, 0),    // double12
-            finite_or(metrics.canvas_pixels, 0),   // double13
-            finite_or(metrics.frames, 0),          // double14
+            finite_or(metrics.fps_avg, 0),               // double4
+            finite_or(metrics.ft_p50_ms, 0),             // double5
+            finite_or(metrics.ft_p95_ms, 0),             // double6
+            finite_or(metrics.ft_p99_ms, 0),             // double7
+            finite_or(metrics.ft_max_ms, 0),             // double8
+            finite_or(metrics.jank_33_pct, 0),           // double9
+            finite_or(metrics.jank_50_pct, 0),           // double10
+            finite_or(metrics.stalls_100, 0),            // double11
+            finite_or(metrics.wasm_heap_mb, 0),          // double12
+            finite_or(metrics.canvas_pixels, 0),         // double13
+            finite_or(metrics.frames, 0),                // double14
+            finite_or(metrics.cpu_ms_avg, 0),            // double15
+            finite_or(metrics.render_ms_avg, 0),         // double16
+            finite_or(metrics.physics_ms_avg, 0),        // double17
+            finite_or(metrics.track_load_ms, 0),         // double18
+            finite_or(metrics.enet_rtt_ms, 0),           // double19
+            finite_or(metrics.enet_packet_loss_pct, 0),  // double20
           );
         }
 
@@ -198,8 +204,11 @@ export async function handleTelemetry({request, env, ctx}) {
     if (metrics) {
       line.phase = clamp_meta_field(metrics.phase);
       line.track_ident = clamp_meta_field(metrics.track_ident);
-      line.fps_avg = finite_or(metrics.fps_avg, 0);
-      line.ft_p95_ms = finite_or(metrics.ft_p95_ms, 0);
+      if (metrics.fps_avg !== undefined) line.fps_avg = finite_or(metrics.fps_avg, 0);
+      if (metrics.ft_p95_ms !== undefined) line.ft_p95_ms = finite_or(metrics.ft_p95_ms, 0);
+      if (metrics.cpu_ms_avg !== undefined) line.cpu_ms_avg = finite_or(metrics.cpu_ms_avg, 0);
+      if (metrics.track_load_ms !== undefined) line.track_load_ms = finite_or(metrics.track_load_ms, 0);
+      if (metrics.enet_rtt_ms !== undefined) line.enet_rtt_ms = finite_or(metrics.enet_rtt_ms, 0);
     }
     if (level === "error") console.error(line);
     else if (level === "warn") console.warn(line);

@@ -266,6 +266,12 @@ test("handleTelemetry stores structured Analytics Engine blobs and doubles for p
             wasm_heap_mb: 512.0,
             canvas_pixels: 921600,
             frames: 1750,
+            cpu_ms_avg: 9.4,
+            render_ms_avg: 6.2,
+            physics_ms_avg: 2.1,
+            track_load_ms: 1850,
+            enet_rtt_ms: 44.5,
+            enet_packet_loss_pct: 0.4,
           },
         },
       ],
@@ -282,6 +288,7 @@ test("handleTelemetry stores structured Analytics Engine blobs and doubles for p
     assert.equal(pt.blobs[10], "periodic");
     assert.equal(pt.blobs[11], "ANGLE (Intel)");
     assert.equal(pt.blobs[12], "desktop");
+    assert.equal(pt.doubles.length, 20);
     assert.deepEqual(pt.doubles, [
       1,
       8192,
@@ -297,8 +304,16 @@ test("handleTelemetry stores structured Analytics Engine blobs and doubles for p
       512,
       921600,
       1750,
+      9.4,
+      6.2,
+      2.1,
+      1850,
+      44.5,
+      0.4,
     ]);
     assert.equal(cap.calls.log[0][0].fps_avg, 58.4);
+    assert.equal(cap.calls.log[0][0].cpu_ms_avg, 9.4);
+    assert.equal(cap.calls.log[0][0].enet_rtt_ms, 44.5);
     assert.equal(cap.calls.log[0][0].phase, "race");
     assert.equal(cap.calls.log[0][0].track_ident, "abyss");
   }

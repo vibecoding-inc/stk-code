@@ -46,6 +46,10 @@
 #include "network/rewind_manager.hpp"
 #include "network/server.hpp"
 #include "network/stk_host.hpp"
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include "network/stk_peer.hpp"
+#include <emscripten.h>
+#endif
 #include "online/request_manager.hpp"
 #include "race/history.hpp"
 #include "race/race_manager.hpp"
@@ -107,6 +111,16 @@ MainLoop::MainLoop(unsigned parent_pid, bool download_assets)
 {
     m_curr_time       = std::chrono::steady_clock::now();
     m_prev_time       = std::chrono::steady_clock::now();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    m_perf_last_push      = m_curr_time;
+    m_perf_frames         = 0;
+    m_perf_cpu_ms_sum     = 0.0;
+    m_perf_cpu_ms_max     = 0.0;
+    m_perf_render_ms_sum  = 0.0;
+    m_perf_physics_ms_sum = 0.0;
+    m_perf_steps_sum      = 0;
+    m_perf_steps_max      = 0;
+#endif
     m_throttle_fps    = true;
     m_allow_large_dt  = false;
     m_frame_before_loading_world = false;
@@ -587,6 +601,12 @@ void MainLoop::run()
 
         if (!m_abort)
         {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+            double frame_render_ms = 0.0;
+            double frame_physics_ms = 0.0;
+            int executed_steps = 0;
+            bool loaded_world_this_frame = false;
+#endif
             float frame_duration = num_steps * dt;
             if (!GUIEngine::isNoGraphics())
             {
@@ -597,7 +617,13 @@ void MainLoop::run()
 
                 // Render the previous frame, and also handle all user input.
                 PROFILER_PUSH_CPU_MARKER("IrrDriver update", 0x00, 0x00, 0x7F);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                TimePoint render_start = std::chrono::steady_clock::now();
+#endif
                 irr_driver->update(frame_duration);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                frame_render_ms = convertToTime(std::chrono::steady_clock::now(), render_start);
+#endif
                 PROFILER_POP_CPU_MARKER();
 
                 PROFILER_PUSH_CPU_MARKER("Input/GUI", 0x7F, 0x00, 0x00);
@@ -649,8 +675,14 @@ void MainLoop::run()
             bool fast_forward = NetworkConfig::get()->isNetworking() &&
                 NetworkConfig::get()->isClient() &&
                 num_steps > stk_config->time2Ticks(1.0f);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+            TimePoint physics_start = std::chrono::steady_clock::now();
+#endif
             for (int i = 0; i < num_steps; i++)
             {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                executed_steps++;
+#endif
                 if (World::getWorld() && history->replayHistory())
                 {
                     history->updateReplay(
@@ -686,6 +718,9 @@ void MainLoop::run()
                     m_frame_before_loading_world = false;
                     m_curr_time = std::chrono::steady_clock::now();
                     left_over_time = 0.0;
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                    loaded_world_this_frame = true;
+#endif
                     break;
                 }
 
@@ -700,6 +735,9 @@ void MainLoop::run()
                     World::getWorld()->updateTime(1);
                 }
             }   // for i < num_steps
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+            frame_physics_ms = convertToTime(std::chrono::steady_clock::now(), physics_start);
+#endif
 
             // Do it after all pending rewinding is done
             if (World::getWorld() && RewindManager::isEnabled())
@@ -718,6 +756,9 @@ void MainLoop::run()
                     m_frame_before_loading_world = false;
                     m_curr_time = std::chrono::steady_clock::now();
                     left_over_time = 0.0;
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                    loaded_world_this_frame = true;
+#endif
                 }
 
                 if (abort)
@@ -741,6 +782,84 @@ void MainLoop::run()
             {
                 pm->pollAsynchronousUpdate();
             }
+#ifndef SERVER_ONLY
+            // Accumulate lightweight per-frame engine timings and push a 1 Hz
+            // numeric batch into JS perf telemetry (avoids per-frame JS overhead).
+            if (!loaded_world_this_frame)
+            {
+                TimePoint frame_end = std::chrono::steady_clock::now();
+                double frame_cpu_ms = convertToTime(frame_end, frame_start);
+                m_perf_frames++;
+                m_perf_cpu_ms_sum += frame_cpu_ms;
+                if (frame_cpu_ms > m_perf_cpu_ms_max)
+                    m_perf_cpu_ms_max = frame_cpu_ms;
+                m_perf_render_ms_sum += frame_render_ms;
+                m_perf_physics_ms_sum += frame_physics_ms;
+                m_perf_steps_sum += (uint32_t)executed_steps;
+                if (executed_steps > m_perf_steps_max)
+                    m_perf_steps_max = executed_steps;
+
+                if (convertToTime(frame_end, m_perf_last_push) >= 1000.0)
+                {
+                    double enet_rtt_ms = -1.0;
+                    double enet_rtt_var_ms = -1.0;
+                    double enet_packet_loss_pct = -1.0;
+                    if (STKHost::existHost() &&
+                        NetworkConfig::get()->isNetworking() &&
+                        !NetworkConfig::get()->isServer())
+                    {
+                        auto peer = STKHost::get()->getServerPeerForClient();
+                        if (peer && peer->isConnected() && peer->getENetPeer())
+                        {
+                            ENetPeer* ep = peer->getENetPeer();
+                            enet_rtt_ms = (double)ep->roundTripTime;
+                            enet_rtt_var_ms = (double)ep->roundTripTimeVariance;
+                            enet_packet_loss_pct =
+                                ((double)ep->packetLoss * 100.0) /
+                                (double)ENET_PEER_PACKET_LOSS_SCALE;
+                        }
+                    }
+
+                    EM_ASM({
+                        if (globalThis.stkPerfMonitor &&
+                            typeof globalThis.stkPerfMonitor.recordEngineSample === "function")
+                        {
+                            globalThis.stkPerfMonitor.recordEngineSample({
+                                frames: $0,
+                                cpu_ms_sum: $1,
+                                cpu_ms_max: $2,
+                                render_ms_sum: $3,
+                                physics_ms_sum: $4,
+                                physics_steps_sum: $5,
+                                physics_steps_max: $6,
+                                enet_rtt_ms: $7,
+                                enet_rtt_var_ms: $8,
+                                enet_packet_loss_pct: $9,
+                            });
+                        }
+                    },
+                    (int)m_perf_frames,
+                    m_perf_cpu_ms_sum,
+                    m_perf_cpu_ms_max,
+                    m_perf_render_ms_sum,
+                    m_perf_physics_ms_sum,
+                    (int)m_perf_steps_sum,
+                    m_perf_steps_max,
+                    enet_rtt_ms,
+                    enet_rtt_var_ms,
+                    enet_packet_loss_pct);
+
+                    m_perf_last_push      = frame_end;
+                    m_perf_frames         = 0;
+                    m_perf_cpu_ms_sum     = 0.0;
+                    m_perf_cpu_ms_max     = 0.0;
+                    m_perf_render_ms_sum  = 0.0;
+                    m_perf_physics_ms_sum = 0.0;
+                    m_perf_steps_sum      = 0;
+                    m_perf_steps_max      = 0;
+                }
+            }
+#endif
 #endif
         }
 

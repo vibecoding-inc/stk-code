@@ -52,6 +52,16 @@ private:
 
     TimePoint m_curr_time;
     TimePoint m_prev_time;
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    TimePoint m_perf_last_push;
+    uint32_t  m_perf_frames;
+    double    m_perf_cpu_ms_sum;
+    double    m_perf_cpu_ms_max;
+    double    m_perf_render_ms_sum;
+    double    m_perf_physics_ms_sum;
+    uint32_t  m_perf_steps_sum;
+    int       m_perf_steps_max;
+#endif
     unsigned m_parent_pid;
     double   getLimitedDt();
     void     updateRace(int ticks, bool fast_forward);

@@ -142,6 +142,27 @@ export function create_perf_monitor({
   let deltas = [];
   let current_context = normalize_context(null);
   let listeners = [];
+  let engine_acc = null;
+
+  function make_engine_acc() {
+    return {
+      frames: 0,
+      cpu_ms_sum: 0,
+      cpu_ms_max: 0,
+      render_ms_sum: 0,
+      physics_ms_sum: 0,
+      physics_steps_sum: 0,
+      physics_steps_max: 0,
+      enet_rtt_sum: 0,
+      enet_rtt_max: 0,
+      enet_rtt_var_sum: 0,
+      enet_rtt_count: 0,
+      enet_loss_sum: 0,
+      enet_loss_count: 0,
+    };
+  }
+
+  engine_acc = make_engine_acc();
 
   function is_visible() {
     try {
@@ -229,9 +250,136 @@ export function create_perf_monitor({
     }
   }
 
+  function summarize_engine_acc(acc) {
+    if (!acc) return null;
+    let out = {};
+    let has_any = false;
+    if (acc.frames > 0) {
+      out.engine_frames = acc.frames;
+      out.cpu_ms_avg = round1(acc.cpu_ms_sum / acc.frames);
+      out.cpu_ms_max = round1(acc.cpu_ms_max);
+      out.render_ms_avg = round1(acc.render_ms_sum / acc.frames);
+      out.physics_ms_avg = round1(acc.physics_ms_sum / acc.frames);
+      out.physics_steps_avg = round1(acc.physics_steps_sum / acc.frames);
+      out.physics_steps_max = acc.physics_steps_max;
+      has_any = true;
+    }
+    if (acc.enet_rtt_count > 0) {
+      out.enet_rtt_ms = round1(acc.enet_rtt_sum / acc.enet_rtt_count);
+      out.enet_rtt_max_ms = round1(acc.enet_rtt_max);
+      out.enet_rtt_var_ms = round1(acc.enet_rtt_var_sum / acc.enet_rtt_count);
+      has_any = true;
+    }
+    if (acc.enet_loss_count > 0) {
+      out.enet_packet_loss_pct = round1(acc.enet_loss_sum / acc.enet_loss_count);
+      has_any = true;
+    }
+    return has_any ? out : null;
+  }
+
   function reset_window(ts = null) {
     deltas = [];
     window_start_ms = ts;
+    engine_acc = make_engine_acc();
+  }
+
+  function recordEngineSample(sample) {
+    try {
+      if (disposed || !sample || typeof sample !== "object") return;
+      if (!is_visible()) return;
+      let frames = typeof sample.frames === "number" && Number.isFinite(sample.frames) && sample.frames > 0
+        ? Math.floor(sample.frames)
+        : 0;
+      if (frames > 0) {
+        engine_acc.frames += frames;
+        if (typeof sample.cpu_ms_sum === "number" && Number.isFinite(sample.cpu_ms_sum) && sample.cpu_ms_sum >= 0) {
+          engine_acc.cpu_ms_sum += sample.cpu_ms_sum;
+        }
+        if (typeof sample.cpu_ms_max === "number" && Number.isFinite(sample.cpu_ms_max) && sample.cpu_ms_max > engine_acc.cpu_ms_max) {
+          engine_acc.cpu_ms_max = sample.cpu_ms_max;
+        }
+        if (typeof sample.render_ms_sum === "number" && Number.isFinite(sample.render_ms_sum) && sample.render_ms_sum >= 0) {
+          engine_acc.render_ms_sum += sample.render_ms_sum;
+        }
+        if (typeof sample.physics_ms_sum === "number" && Number.isFinite(sample.physics_ms_sum) && sample.physics_ms_sum >= 0) {
+          engine_acc.physics_ms_sum += sample.physics_ms_sum;
+        }
+        if (typeof sample.physics_steps_sum === "number" && Number.isFinite(sample.physics_steps_sum) && sample.physics_steps_sum >= 0) {
+          engine_acc.physics_steps_sum += sample.physics_steps_sum;
+        }
+        if (typeof sample.physics_steps_max === "number" && Number.isFinite(sample.physics_steps_max) && sample.physics_steps_max > engine_acc.physics_steps_max) {
+          engine_acc.physics_steps_max = Math.floor(sample.physics_steps_max);
+        }
+      }
+      if (typeof sample.enet_rtt_ms === "number" && Number.isFinite(sample.enet_rtt_ms) && sample.enet_rtt_ms >= 0) {
+        engine_acc.enet_rtt_sum += sample.enet_rtt_ms;
+        if (sample.enet_rtt_ms > engine_acc.enet_rtt_max) {
+          engine_acc.enet_rtt_max = sample.enet_rtt_ms;
+        }
+        if (typeof sample.enet_rtt_var_ms === "number" && Number.isFinite(sample.enet_rtt_var_ms) && sample.enet_rtt_var_ms >= 0) {
+          engine_acc.enet_rtt_var_sum += sample.enet_rtt_var_ms;
+        }
+        engine_acc.enet_rtt_count++;
+      }
+      if (typeof sample.enet_packet_loss_pct === "number" && Number.isFinite(sample.enet_packet_loss_pct) && sample.enet_packet_loss_pct >= 0) {
+        engine_acc.enet_loss_sum += sample.enet_packet_loss_pct;
+        engine_acc.enet_loss_count++;
+      }
+    }
+    catch {}
+  }
+
+  function recordTrackLoad(details) {
+    try {
+      if (disposed || !details || typeof details !== "object") return null;
+      // Synchronous World::init() blocks the main thread; clear last_frame_ms
+      // so the resume frame isn't misreported as an in-race stutter.
+      last_frame_ms = null;
+      let track_ident = typeof details.track_ident === "string" ? details.track_ident : "";
+      let track_load_ms =
+        typeof details.track_load_ms === "number" && Number.isFinite(details.track_load_ms) && details.track_load_ms >= 0
+          ? Math.round(details.track_load_ms)
+          : 0;
+      let model_load_ms =
+        typeof details.model_load_ms === "number" && Number.isFinite(details.model_load_ms) && details.model_load_ms >= 0
+          ? Math.round(details.model_load_ms)
+          : 0;
+      let karts_load_ms =
+        typeof details.karts_load_ms === "number" && Number.isFinite(details.karts_load_ms) && details.karts_load_ms >= 0
+          ? Math.round(details.karts_load_ms)
+          : 0;
+      let total_karts = Number.isInteger(details.total_karts) ? details.total_karts : 0;
+      let in_multiplayer = Boolean(details.in_multiplayer);
+      let canvas = read_canvas_metrics();
+      let memory = read_memory_metrics();
+
+      let payload = {
+        reason: "track_load",
+        phase: "track_load",
+        track_ident,
+        track_load_ms,
+        model_load_ms,
+        karts_load_ms,
+        total_karts,
+        in_multiplayer,
+        ...canvas,
+        ...memory,
+      };
+
+      let tel = typeof get_telemetry === "function" ? get_telemetry() : null;
+      if (tel && typeof tel.record === "function") {
+        tel.record({
+          level: "info",
+          source: "perf",
+          message: `[perf] ${JSON.stringify(payload)}`,
+          metrics: payload,
+        });
+      }
+      return payload;
+    }
+    catch {
+      return null;
+    }
   }
 
   function emit_window({reason = "periodic", context_override = null, force = false, flush_telemetry = false} = {}) {
@@ -244,6 +392,7 @@ export function create_perf_monitor({
       }
 
       let summary = summarize_frame_times(deltas);
+      let engine = summarize_engine_acc(engine_acc);
       reset_window(null);
       if (!summary) return null;
 
@@ -264,6 +413,9 @@ export function create_perf_monitor({
         ...canvas,
         ...memory,
       };
+      if (engine) {
+        Object.assign(payload, engine);
+      }
       if (lan) {
         Object.assign(payload, lan);
       }
@@ -438,6 +590,8 @@ export function create_perf_monitor({
     stop,
     flush,
     onContextChange,
+    recordEngineSample,
+    recordTrackLoad,
     dispose,
   };
 }

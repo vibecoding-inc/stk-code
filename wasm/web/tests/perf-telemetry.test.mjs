@@ -236,3 +236,131 @@ test("create_perf_monitor flushes race_end summary with prior track context on p
 
   monitor.dispose();
 });
+
+test("create_perf_monitor aggregates C++ engine samples and ENet stats across the window", () => {
+  let env = make_env();
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => ({phase: "race", track_ident: "abyss", in_multiplayer: true}),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 5000,
+    min_samples: 5,
+  });
+
+  monitor.start();
+  env.step_frame(16.67);
+  for (let i = 0; i < 6; i++) env.step_frame(16.67);
+
+  // First 1s C++ engine sample (connected with 42ms RTT, 1.5% loss)
+  monitor.recordEngineSample({
+    frames: 60,
+    cpu_ms_sum: 600,
+    cpu_ms_max: 14.5,
+    render_ms_sum: 420,
+    physics_ms_sum: 120,
+    physics_steps_sum: 60,
+    physics_steps_max: 1,
+    enet_rtt_ms: 42,
+    enet_rtt_var_ms: 4,
+    enet_packet_loss_pct: 1.5,
+  });
+  // Second 1s C++ engine sample (62ms RTT, 0.5% loss)
+  monitor.recordEngineSample({
+    frames: 40,
+    cpu_ms_sum: 500,
+    cpu_ms_max: 21.2,
+    render_ms_sum: 320,
+    physics_ms_sum: 140,
+    physics_steps_sum: 60,
+    physics_steps_max: 2,
+    enet_rtt_ms: 62,
+    enet_rtt_var_ms: 8,
+    enet_packet_loss_pct: 0.5,
+  });
+
+  let flushed = monitor.flush({reason: "manual", force: true});
+  assert.ok(flushed);
+  assert.equal(flushed.engine_frames, 100);
+  assert.equal(flushed.cpu_ms_avg, 11);
+  assert.equal(flushed.cpu_ms_max, 21.2);
+  assert.equal(flushed.render_ms_avg, 7.4);
+  assert.equal(flushed.physics_ms_avg, 2.6);
+  assert.equal(flushed.physics_steps_avg, 1.2);
+  assert.equal(flushed.physics_steps_max, 2);
+  assert.equal(flushed.enet_rtt_ms, 52);
+  assert.equal(flushed.enet_rtt_max_ms, 62);
+  assert.equal(flushed.enet_rtt_var_ms, 6);
+  assert.equal(flushed.enet_packet_loss_pct, 1);
+
+  // Next window with offline (-1) ENet sentinel omits ENet fields cleanly.
+  for (let i = 0; i < 6; i++) env.step_frame(16.67);
+  monitor.recordEngineSample({
+    frames: 10,
+    cpu_ms_sum: 80,
+    cpu_ms_max: 9,
+    render_ms_sum: 50,
+    physics_ms_sum: 20,
+    physics_steps_sum: 10,
+    physics_steps_max: 1,
+    enet_rtt_ms: -1,
+    enet_rtt_var_ms: -1,
+    enet_packet_loss_pct: -1,
+  });
+  let offline = monitor.flush({reason: "manual", force: true});
+  assert.equal(offline.cpu_ms_avg, 8);
+  assert.equal(offline.enet_rtt_ms, undefined);
+  assert.equal(offline.enet_packet_loss_pct, undefined);
+
+  monitor.dispose();
+});
+
+test("recordTrackLoad emits a track_load perf entry and clears rAF baseline to avoid a false stall", () => {
+  let env = make_env();
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_canvas: () => ({width: 960, height: 540}),
+    get_heap_u8: () => ({byteLength: 512 * 1024 * 1024}),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 30000,
+    min_samples: 5,
+  });
+
+  monitor.start();
+  env.step_frame(16.67);
+  env.step_frame(16.67);
+
+  // Synchronous World::init() stalls the main thread for 2400 ms.
+  let load = monitor.recordTrackLoad({
+    track_ident: "black_forest",
+    track_load_ms: 2400,
+    model_load_ms: 1700,
+    karts_load_ms: 450,
+    total_karts: 8,
+    in_multiplayer: true,
+  });
+
+  assert.equal(load.reason, "track_load");
+  assert.equal(load.phase, "track_load");
+  assert.equal(load.track_ident, "black_forest");
+  assert.equal(load.track_load_ms, 2400);
+  assert.equal(load.model_load_ms, 1700);
+  assert.equal(load.karts_load_ms, 450);
+  assert.equal(load.wasm_heap_mb, 512);
+  assert.equal(env.records.length, 1);
+  assert.equal(env.records[0].source, "perf");
+
+  // First rAF after the 2400 ms load must NOT count as a 2400 ms gameplay stall.
+  env.step_frame(2400);
+  for (let i = 0; i < 6; i++) env.step_frame(16.67);
+  let flushed = monitor.flush({reason: "manual", force: true});
+  assert.equal(flushed.stalls_100, 0);
+  assert.ok(flushed.ft_max_ms < 20);
+
+  monitor.dispose();
+});

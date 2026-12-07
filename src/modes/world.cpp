@@ -87,6 +87,10 @@
 
 #include <IrrlichtDevice.h>
 #include <ISceneManager.h>
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include <chrono>
+#include <emscripten.h>
+#endif
 
 World* World::m_world[PT_COUNT];
 
@@ -155,6 +159,11 @@ World::World() : WorldStatus()
  */
 void World::init()
 {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    const auto perf_load_start = std::chrono::steady_clock::now();
+    int perf_model_load_ms = 0;
+    int perf_karts_load_ms = 0;
+#endif
     m_ended_early         = false;
     m_faster_music_active = false;
     m_fastest_kart        = 0;
@@ -203,7 +212,16 @@ void World::init()
     // karts can be positioned properly on (and not in) the tracks.
     // This also defines the static Track::getCurrentTrack function.
     if (m_process_type == PT_MAIN)
+    {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+        const auto model_start = std::chrono::steady_clock::now();
+#endif
         track->loadTrackModel(RaceManager::get()->getReverseTrack());
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+        perf_model_load_ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - model_start).count();
+#endif
+    }
     else
     {
         Track* child_track = Track::getCurrentTrack();
@@ -238,6 +256,9 @@ void World::init()
     if (hasTeam())
         setAITeam();
 
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    const auto karts_start = std::chrono::steady_clock::now();
+#endif
     for(unsigned int i=0; i<num_karts; i++)
     {
         main_loop->renderGUI(7000, i, num_karts);
@@ -263,6 +284,10 @@ void World::init()
         new_kart->setBoostAI(RaceManager::get()->hasBoostedAI(i));
         m_karts.push_back(new_kart);
     }  // for i
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    perf_karts_load_ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - karts_start).count();
+#endif
 
     main_loop->renderGUI(7050);
     // Load other custom models if needed
@@ -301,6 +326,37 @@ void World::init()
         initTeamArrows(m_karts[i].get());
 
     main_loop->renderGUI(7300);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    if (m_process_type == PT_MAIN && !GUIEngine::isNoGraphics())
+    {
+        const int total_load_ms =
+            (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - perf_load_start).count();
+        const std::string track_ident = RaceManager::get()->getTrackName();
+        const int total_karts = (int)m_karts.size();
+        const int in_mp = NetworkConfig::get()->isNetworking() ? 1 : 0;
+        EM_ASM({
+            if (globalThis.stkPerfMonitor &&
+                typeof globalThis.stkPerfMonitor.recordTrackLoad === "function")
+            {
+                globalThis.stkPerfMonitor.recordTrackLoad({
+                    track_ident: UTF8ToString($0),
+                    track_load_ms: $1,
+                    model_load_ms: $2,
+                    karts_load_ms: $3,
+                    total_karts: $4,
+                    in_multiplayer: Boolean($5),
+                });
+            }
+        },
+        track_ident.c_str(),
+        total_load_ms,
+        perf_model_load_ms,
+        perf_karts_load_ms,
+        total_karts,
+        in_mp);
+    }
+#endif
 }   // init
 
 //-----------------------------------------------------------------------------
