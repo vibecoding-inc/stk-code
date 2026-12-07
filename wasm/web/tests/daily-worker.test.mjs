@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions, build_bot_invite_url } from "../../worker/interactions.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
 import { handleTimeTrials, compute_podium_hash } from "../../worker/time-trials.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
@@ -773,6 +773,148 @@ test("/daily-channel enforces MANAGE_CHANNELS + Guild Install and configures ann
   assert.equal(sub.channel_id, "chan_daily");
   assert.equal(sub.enabled, 1);
   assert.equal(sub.announce_first, 0);
+});
+
+test("/daily-channel distinguishes bot-not-in-guild (with guild invite button) vs missing channel permissions", async () => {
+  let kp = await generate_ed25519_keypair();
+  let db = create_daily_mock_db();
+  let env = {
+    DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+    DISCORD_CLIENT_ID: "1519351150011220199",
+    DISCORD_BOT_TOKEN: "bot_123",
+    TIME_TRIALS_DB: db,
+  };
+
+  let expected_url = build_bot_invite_url("1519351150011220199", "g_server");
+  let parsed = new URL(expected_url);
+  assert.equal(parsed.origin + parsed.pathname, "https://discord.com/oauth2/authorize");
+  assert.equal(parsed.searchParams.get("client_id"), "1519351150011220199");
+  assert.equal(parsed.searchParams.get("permissions"), "19456");
+  assert.equal(parsed.searchParams.get("integration_type"), "0");
+  assert.equal(parsed.searchParams.get("scope"), "bot applications.commands");
+  assert.equal(parsed.searchParams.get("guild_id"), "g_server");
+  assert.equal(parsed.searchParams.get("disable_guild_select"), "true");
+
+  // 1. User-installed only -> includes pre-filled server invite link button
+  let user_inst_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_user",
+      guild_id: "g_server",
+      channel_id: "c_1",
+      authorizing_integration_owners: {"1": "u1"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {name: "daily-channel", options: []},
+    },
+    kp
+  );
+  let user_inst_body = await (
+    await handleInteractions({request: user_inst_req, env, fetch_impl: async () => new Response("{}", {status: 200})})
+  ).json();
+  assert.equal(user_inst_body.data.flags, 64);
+  assert.equal(user_inst_body.data.components[0].components[0].style, 5);
+  assert.equal(user_inst_body.data.components[0].components[0].url, expected_url);
+
+  // 2. Guild-installed without bot scope -> /channels 403 + /guilds 403 -> specific message + invite button
+  let no_bot_fetch = async (url) => {
+    if (url.includes("/channels/")) return new Response("{}", {status: 403});
+    if (url.includes("/guilds/")) return new Response("{}", {status: 403});
+    return new Response("{}", {status: 404});
+  };
+  let no_bot_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_nobot",
+      guild_id: "g_server",
+      channel_id: "c_1",
+      authorizing_integration_owners: {"0": "g_server"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {name: "daily-channel", options: []},
+    },
+    kp
+  );
+  let no_bot_body = await (
+    await handleInteractions({request: no_bot_req, env, fetch_impl: no_bot_fetch})
+  ).json();
+  assert.equal(no_bot_body.data.flags, 64);
+  assert.match(no_bot_body.data.content, /bot.*hasn't been added yet/i);
+  assert.equal(no_bot_body.data.components[0].components[0].style, 5);
+  assert.equal(no_bot_body.data.components[0].components[0].url, expected_url);
+  assert.equal(db._state.daily_subscriptions.has("g_server"), false);
+
+  // 3. Bot IS in guild, but lacks View Channel in target channel -> /channels 403 + /guilds 200 -> no invite button
+  let no_chan_fetch = async (url) => {
+    if (url.includes("/channels/")) return new Response("{}", {status: 403});
+    if (url.includes("/guilds/")) return new Response(JSON.stringify({id: "g_server"}), {status: 200});
+    return new Response("{}", {status: 404});
+  };
+  let no_chan_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_nochan",
+      guild_id: "g_server",
+      channel_id: "c_private",
+      authorizing_integration_owners: {"0": "g_server"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {name: "daily-channel", options: []},
+    },
+    kp
+  );
+  let no_chan_body = await (
+    await handleInteractions({request: no_chan_req, env, fetch_impl: no_chan_fetch})
+  ).json();
+  assert.equal(no_chan_body.data.flags, 64);
+  assert.match(no_chan_body.data.content, /bot is in this server/i);
+  assert.equal(no_chan_body.data.components, undefined);
+
+  // 4. Bot can view channel (/channels 200), but app_permissions is missing Embed Links
+  let missing_embed_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_noembed",
+      guild_id: "g_server",
+      channel_id: "c_1",
+      app_permissions: String(1024 + 2048), // VIEW_CHANNEL + SEND_MESSAGES only
+      authorizing_integration_owners: {"0": "g_server"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {name: "daily-channel", options: []},
+    },
+    kp
+  );
+  let missing_embed_body = await (
+    await handleInteractions({
+      request: missing_embed_req,
+      env,
+      fetch_impl: async () => new Response(JSON.stringify({id: "c_1"}), {status: 200}),
+    })
+  ).json();
+  assert.equal(missing_embed_body.data.flags, 64);
+  assert.match(missing_embed_body.data.content, /Embed Links/);
+  assert.equal(db._state.daily_subscriptions.has("g_server"), false);
+
+  // 5. Bot has all required permissions (19456) -> succeeds
+  let ok_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_ok",
+      guild_id: "g_server",
+      channel_id: "c_1",
+      app_permissions: "19456",
+      authorizing_integration_owners: {"0": "g_server"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {name: "daily-channel", options: []},
+    },
+    kp
+  );
+  let ok_body = await (
+    await handleInteractions({
+      request: ok_req,
+      env,
+      fetch_impl: async () => new Response(JSON.stringify({id: "c_1"}), {status: 200}),
+    })
+  ).json();
+  assert.match(ok_body.data.content, /enabled/i);
+  assert.equal(db._state.daily_subscriptions.get("g_server").channel_id, "c_1");
 });
 
 test("handleDailyCron locks yesterday, posts recap only when >0 players, posts today, and is idempotent", async () => {

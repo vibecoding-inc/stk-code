@@ -54,6 +54,59 @@ const INTERACTION_TOKEN_TTL_MS = 14 * 60 * 1000; // 14 min (Discord expires at 1
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 const PERM_ADMINISTRATOR = 0x8n;
 const PERM_MANAGE_CHANNELS = 0x10n;
+const PERM_VIEW_CHANNEL = 0x400n;
+const PERM_SEND_MESSAGES = 0x800n;
+const PERM_EMBED_LINKS = 0x4000n;
+const DAILY_BOT_REQUIRED_PERMS =
+  PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_EMBED_LINKS; // 19456
+
+export function build_bot_invite_url(client_id, guild_id = null) {
+  if (!client_id) return null;
+  let params = new URLSearchParams({
+    client_id: String(client_id),
+    permissions: String(DAILY_BOT_REQUIRED_PERMS),
+    integration_type: "0",
+    scope: "bot applications.commands",
+  });
+  if (guild_id) {
+    params.set("guild_id", String(guild_id));
+    params.set("disable_guild_select", "true");
+  }
+  return `https://discord.com/oauth2/authorize?${params.toString()}`;
+}
+
+function build_bot_invite_components(invite_url, label = "Add SuperTuxKart Bot to Server") {
+  if (!invite_url) return undefined;
+  return [
+    {
+      type: 1, // ACTION_ROW
+      components: [
+        {
+          type: 2, // BUTTON
+          style: 5, // LINK
+          label,
+          url: invite_url,
+        },
+      ],
+    },
+  ];
+}
+
+function get_missing_daily_permissions(app_permissions_raw) {
+  if (app_permissions_raw === undefined || app_permissions_raw === null) return null;
+  try {
+    let bits = BigInt(String(app_permissions_raw));
+    if ((bits & PERM_ADMINISTRATOR) !== 0n) return [];
+    let missing = [];
+    if ((bits & PERM_VIEW_CHANNEL) === 0n) missing.push("View Channel");
+    if ((bits & PERM_SEND_MESSAGES) === 0n) missing.push("Send Messages");
+    if ((bits & PERM_EMBED_LINKS) === 0n) missing.push("Embed Links");
+    return missing;
+  }
+  catch {
+    return null;
+  }
+}
 
 function has_manage_channels_permission(interaction) {
   let raw = interaction && interaction.member && interaction.member.permissions;
@@ -295,14 +348,20 @@ export async function handleInteractions({
           },
         });
       }
+      let client_id = env.DISCORD_CLIENT_ID || interaction.application_id || null;
+      let invite_url = build_bot_invite_url(client_id, scope.scope_id);
+
       if (
         interaction.authorizing_integration_owners &&
         !interaction.authorizing_integration_owners["0"]
       ) {
+        let components = build_bot_invite_components(invite_url, "Add SuperTuxKart to Server");
         return json_response({
           type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
           data: {
-            content: "To enable automatic midnight Daily posts, please install the SuperTuxKart app to this server (not only to your user account).",
+            content:
+              "To enable automatic midnight Daily posts, please install the SuperTuxKart app & bot to this server (not only to your user account), then run `/daily-channel` again.",
+            ...(components ? {components} : {}),
             flags: 64,
           },
         });
@@ -341,13 +400,77 @@ export async function handleInteractions({
             {headers: {Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`}}
           );
           if (check_resp.status === 403 || check_resp.status === 404) {
+            // Distinguish "bot user is not in this server" (e.g. app was previously
+            // installed with only `applications.commands`) from "bot is in this server,
+            // but lacks access to this specific channel".
+            let bot_in_guild = null;
+            try {
+              let guild_resp = await fetch_impl(
+                `${DISCORD_API_BASE}/guilds/${encodeURIComponent(scope.scope_id)}`,
+                {headers: {Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`}}
+              );
+              if (guild_resp.ok) {
+                bot_in_guild = true;
+              }
+              else if (guild_resp.status === 403 || guild_resp.status === 404) {
+                bot_in_guild = false;
+              }
+            }
+            catch {
+              bot_in_guild = null;
+            }
+
+            if (bot_in_guild === false) {
+              let components = build_bot_invite_components(
+                invite_url,
+                "Add SuperTuxKart Bot to Server"
+              );
+              return json_response({
+                type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+                data: {
+                  content:
+                    "The SuperTuxKart app is installed in this server, but the **SuperTuxKart bot** hasn't been added yet (required for automatic midnight Daily posts).\n\nUse the button below to add the bot to this server with **View Channel**, **Send Messages**, and **Embed Links** permissions, then run `/daily-channel` again.",
+                  ...(components ? {components} : {}),
+                  flags: 64,
+                },
+              });
+            }
+
+            if (bot_in_guild === true) {
+              return json_response({
+                type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+                data: {
+                  content: `I cannot access <#${target_channel_id}>. The SuperTuxKart bot is in this server, so please grant it **View Channel**, **Send Messages**, and **Embed Links** permissions in that channel and try again.`,
+                  flags: 64,
+                },
+              });
+            }
+
+            let components = build_bot_invite_components(
+              invite_url,
+              "Add SuperTuxKart Bot to Server"
+            );
             return json_response({
               type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
               data: {
                 content: `I cannot access <#${target_channel_id}>. Please make sure the SuperTuxKart bot is in this server and has **View Channel**, **Send Messages**, and **Embed Links** permissions in that channel.`,
+                ...(components ? {components} : {}),
                 flags: 64,
               },
             });
+          }
+
+          if (check_resp.ok && target_channel_id === scope.channel_id) {
+            let missing_perms = get_missing_daily_permissions(interaction.app_permissions);
+            if (missing_perms && missing_perms.length > 0) {
+              return json_response({
+                type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+                data: {
+                  content: `I am missing the following permission(s) in <#${target_channel_id}>: **${missing_perms.join("**, **")}**. Please grant them to the SuperTuxKart bot in that channel and try again.`,
+                  flags: 64,
+                },
+              });
+            }
           }
         }
         catch {
