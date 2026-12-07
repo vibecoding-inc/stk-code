@@ -1,6 +1,13 @@
 import pako from "/vendor/pako.esm.js";
-import jsUntar from "/vendor/js-untar.esm.js";
 import { DiscordSDK } from "/vendor/discord-embedded-app-sdk.esm.js";
+import {
+  DEFAULT_CACHE_CHUNK_SIZE,
+  create_chunk_accumulator,
+  create_fs_tar_writer,
+  create_tar_stream_parser,
+  decompress_and_untar_stream,
+  unpack_gzip_tar_to_fs,
+} from "/asset-unpacker.js";
 import {
   init_discord_activity,
   detect_mobile_touch,
@@ -313,36 +320,7 @@ async function write_db(key, data) {
   return await request_async(store.put(data, key));
 }
 
-async function read_db_chunks(key) {
-  let {size, chunk_count} = await read_db(key);
-  let offset = 0;
-  let array = new Uint8Array(size);
-  
-  for (let i = 0; i < chunk_count; i++) {
-    let chunk_array = await read_db(key + "." + i);
-    array.set(chunk_array, offset);
-    offset += chunk_array.length;
-  }
-
-  return array;
-}
-
-async function write_db_chunks(key, data) {
-  let size = data.length;
-  let chunk_size = 20_000_000;
-  let chunk_count = Math.ceil(size / chunk_size);
-
-  let offset = 0;
-  for (let i = 0; i < chunk_count; i++) {
-    let chunk_array = data.slice(offset, offset + chunk_size);
-    await write_db(key + "." + i, chunk_array);
-    offset += chunk_size;
-  }
-
-  await write_db(key, {size, chunk_count});
-}
-
-async function download_chunks(url) {
+async function fetch_manifest(url) {
   let path = url.split("/");
   let filename = path.pop();
   let base_url = path.join("/");
@@ -352,137 +330,186 @@ async function download_chunks(url) {
     indeterminate: true,
     spinning: true,
   });
-  let t0 = performance.now();
   let r1 = await fetch(url + ".manifest");
   if (!r1.ok) {
     throw new Error(`Failed to fetch manifest ${url}.manifest (HTTP ${r1.status})`);
   }
   let manifest = (await r1.text()).split("\n");
-  let size = parseInt(manifest.shift());
-  manifest.pop();
+  let size = parseInt(manifest.shift(), 10);
+  let chunks = manifest.map((line) => line.trim()).filter(Boolean);
+  return {filename, base_url, size: Number.isFinite(size) ? size : 0, chunks};
+}
 
-  let offset = 0;
-  let chunk = null;
-  let array = new Uint8Array(size);
-  let chunk_count = manifest.length;
-  let current_chunk = 1;
-  log_lifecycle("assets_download_start", {filename, size_bytes: size, chunk_count});
+async function* stream_manifest_chunks({filename, base_url, size, chunks}) {
+  let chunk_count = chunks.length;
+  let downloaded_bytes = 0;
+  let mb_total = Math.floor(size / (1024 ** 2));
+  let prefetch = (chunk_name) => {
+    let p = fetch(`${base_url}/${chunk_name}`);
+    // Suppress unhandledrejection if an earlier chunk aborts before we await p.
+    p.catch(() => {});
+    return p;
+  };
+  let next_fetch = chunk_count > 0 ? prefetch(chunks[0]) : null;
 
-  while (chunk = manifest.shift()) {
-    let mb_progress = Math.floor(offset / (1024 ** 2));
-    let mb_total = Math.floor(size / (1024 ** 2));
-    let pct = size > 0 ? (offset / size) * 100 : 0;
+  for (let i = 0; i < chunk_count; i++) {
+    let chunk_name = chunks[i];
+    let current_fetch = next_fetch;
+    // Prefetch the next chunk while decompressing and unpacking the current one.
+    next_fetch = i + 1 < chunk_count ? prefetch(chunks[i + 1]) : null;
+
+    let response = await current_fetch;
+    if (!response.ok) {
+      throw new Error(`Failed to fetch chunk ${chunk_name} (HTTP ${response.status})`);
+    }
+
+    if (response.body && typeof response.body.getReader === "function") {
+      let reader = response.body.getReader();
+      while (true) {
+        let {done, value} = await reader.read();
+        if (done) break;
+        if (!value || value.length === 0) continue;
+        downloaded_bytes += value.length;
+        let mb_progress = Math.floor(downloaded_bytes / (1024 ** 2));
+        let pct = size > 0 ? Math.min(99, (downloaded_bytes / size) * 100) : 0;
+        set_loading_state({
+          text: `Downloading & unpacking ${filename}... (${mb_progress}/${mb_total} MiB, chunk ${i + 1}/${chunk_count})`,
+          percent: pct,
+          indeterminate: false,
+          spinning: true,
+        });
+        yield value;
+      }
+    }
+    else {
+      let bytes = new Uint8Array(await response.arrayBuffer());
+      downloaded_bytes += bytes.length;
+      let mb_progress = Math.floor(downloaded_bytes / (1024 ** 2));
+      let pct = size > 0 ? Math.min(99, (downloaded_bytes / size) * 100) : 0;
+      set_loading_state({
+        text: `Downloading & unpacking ${filename}... (${mb_progress}/${mb_total} MiB, chunk ${i + 1}/${chunk_count})`,
+        percent: pct,
+        indeterminate: false,
+        spinning: true,
+      });
+      yield bytes;
+    }
+  }
+}
+
+async function extract_tar(url, fs_path, use_cache = false) {
+  let filename = url.split("/").pop();
+  let fs_writer = create_fs_tar_writer(FS, fs_path);
+
+  if (use_cache && await check_db(url)) {
     set_loading_state({
-      text: `Downloading ${filename}... (${mb_progress}/${mb_total} MiB, chunk ${current_chunk}/${chunk_count})`,
-      percent: pct,
+      text: `Unpacking ${filename} from browser cache...`,
+      percent: 0,
       indeterminate: false,
       spinning: true,
     });
+    await wait_for_frame();
+    let t_start = performance.now();
+    let meta = await read_db(url);
+    let chunk_count = meta && typeof meta.chunk_count === "number" ? meta.chunk_count : 0;
+    let total_bytes = 0;
+    let parser = create_tar_stream_parser({on_entry: fs_writer.write_entry});
 
-    let r2 = await fetch(base_url + "/" + chunk);
-    if (!r2.ok) {
-      throw new Error(`Failed to fetch chunk ${chunk} (HTTP ${r2.status})`);
+    for (let i = 0; i < chunk_count; i++) {
+      let pct = chunk_count > 0 ? (i / chunk_count) * 100 : 0;
+      set_loading_state({
+        text: `Unpacking cached assets... (${i + 1}/${chunk_count})`,
+        percent: pct,
+        indeterminate: false,
+        spinning: true,
+      });
+      let chunk_array = await read_db(url + "." + i);
+      if (chunk_array && chunk_array.length) {
+        total_bytes += chunk_array.length;
+        parser.push(chunk_array);
+      }
     }
-    let buffer = await r2.arrayBuffer();
-    let chunk_array = new Uint8Array(buffer);
-    array.set(chunk_array, offset);
-    offset += chunk_array.length;
-    current_chunk++;
+
+    let stats = parser.finish();
+    let duration_ms = Math.round(performance.now() - t_start);
+    set_loading_state({
+      text: `Unpacked ${filename}`,
+      percent: 100,
+      indeterminate: false,
+      spinning: true,
+    });
+    log_lifecycle("assets_cache_hit", {
+      filename,
+      bytes: total_bytes,
+      file_count: stats.files,
+      streaming: true,
+      duration_ms,
+    });
+    return;
   }
 
+  let manifest = await fetch_manifest(url);
+  let t0 = performance.now();
+  log_lifecycle("assets_download_start", {
+    filename,
+    size_bytes: manifest.size,
+    chunk_count: manifest.chunks.length,
+    streaming: true,
+  });
+
+  let cache_failed = false;
+  let cache_acc = use_cache
+    ? create_chunk_accumulator({
+        chunk_size: DEFAULT_CACHE_CHUNK_SIZE,
+        on_chunk: async (idx, slab) => {
+          if (cache_failed) return;
+          try {
+            await write_db(url + "." + idx, slab);
+          }
+          catch (err) {
+            cache_failed = true;
+            console.warn("IndexedDB asset cache write failed (continuing without cache):", err);
+          }
+        },
+      })
+    : null;
+
+  let result = await decompress_and_untar_stream({
+    compressed_chunks: stream_manifest_chunks(manifest),
+    on_entry: fs_writer.write_entry,
+    on_decompressed_chunk: cache_acc ? (chunk) => cache_acc.push(chunk) : null,
+    pako_impl: pako,
+  });
+
+  if (cache_acc && !cache_failed) {
+    try {
+      let cached_meta = await cache_acc.finish();
+      if (!cache_failed) {
+        await write_db(url, cached_meta);
+      }
+    }
+    catch (err) {
+      cache_failed = true;
+      console.warn("IndexedDB asset cache finalize failed (continuing without cache):", err);
+    }
+  }
+
+  let total_ms = Math.round(performance.now() - t0);
   set_loading_state({
-    text: `Downloaded ${filename}`,
+    text: `Unpacked ${filename}`,
     percent: 100,
     indeterminate: false,
     spinning: true,
   });
-  log_lifecycle("assets_download_done", {
-    filename,
-    size_bytes: size,
-    duration_ms: Math.round(performance.now() - t0),
-  });
-  return array.buffer;
-}
-
-async function extract_tar(url, fs_path, use_cache = false) {
-  //download tar file from server and decompress
-  let decompressed;
-  let filename = url.split("/").pop();
-  if (!use_cache || !await check_db(url)) {
-    let compressed = await download_chunks(url);
-    set_loading_state({
-      text: `Decompressing ${filename}...`,
-      indeterminate: true,
-      spinning: true,
-    });
-    await wait_for_frame();
-    let t_inflate = performance.now();
-    decompressed = pako.inflate(compressed);
-    compressed = null;
-    log_lifecycle("assets_inflate_done", {
-      filename,
-      inflated_bytes: decompressed.length,
-      duration_ms: Math.round(performance.now() - t_inflate),
-    });
-    if (use_cache) {
-      set_loading_state({
-        text: `Saving ${filename} to browser cache...`,
-        indeterminate: true,
-        spinning: true,
-      });
-      await wait_for_frame();
-      let t_cache = performance.now();
-      await write_db_chunks(url, decompressed);
-      log_lifecycle("assets_cache_write_done", {
-        filename,
-        duration_ms: Math.round(performance.now() - t_cache),
-      });
-    }
-  }
-  else {
-    set_loading_state({
-      text: `Loading ${filename} from browser cache...`,
-      indeterminate: true,
-      spinning: true,
-    });
-    await wait_for_frame();
-    let t_read = performance.now();
-    decompressed = await read_db_chunks(url);
-    log_lifecycle("assets_cache_hit", {
-      filename,
-      bytes: decompressed.length,
-      duration_ms: Math.round(performance.now() - t_read),
-    });
-  }
-
-  //read the tar file and add to emscripten's fs
-  set_loading_state({
-    text: `Unpacking game assets...`,
-    indeterminate: true,
-    spinning: true,
-  });
-  await wait_for_frame();
-  let t_untar = performance.now();
-  let files = await jsUntar(decompressed.buffer);
-  for (let file of files) {
-    let relative_path = file.name.substring(1);
-    let out_path = fs_path + relative_path;
-    if (out_path.endsWith("/")) {
-      try {
-        FS.mkdir(out_path);
-      }
-      catch {}
-    }
-    else {
-      let array = new Uint8Array(file.buffer);
-      FS.writeFile(out_path, array);
-      file.buffer = null;
-    }
-  }
   log_lifecycle("assets_untar_done", {
     filename,
-    file_count: files.length,
-    duration_ms: Math.round(performance.now() - t_untar),
+    size_bytes: manifest.size,
+    inflated_bytes: result.inflated_bytes,
+    file_count: result.files,
+    used_native: result.used_native,
+    streaming: true,
+    cached_ok: Boolean(use_cache && !cache_failed),
+    duration_ms: total_ms,
   });
 }
 
@@ -511,27 +538,17 @@ async function apply_gui_overlay(url, fs_path) {
     throw new Error(`Failed to fetch GUI overlay (${response.status})`);
   }
   let compressed = new Uint8Array(await response.arrayBuffer());
-  let decompressed = pako.inflate(compressed);
-  let files = await jsUntar(decompressed.buffer);
-  let written = 0;
-  for (let file of files) {
-    let relative_path = file.name.startsWith("./")
-      ? file.name.substring(1)
-      : (file.name.startsWith("/") ? file.name : "/" + file.name);
-    let out_path = fs_path + relative_path;
-    if (out_path.endsWith("/")) {
-      try {
-        FS.mkdir(out_path.replace(/\/+$/, ""));
-      }
-      catch {}
-    }
-    else {
-      FS.writeFile(out_path, new Uint8Array(file.buffer));
-      file.buffer = null;
-      written++;
-    }
-  }
-  log_lifecycle("gui_overlay_applied", {url, file_count: written});
+  let stats = await unpack_gzip_tar_to_fs({
+    compressed,
+    fs: FS,
+    fs_path,
+    pako_impl: pako,
+  });
+  log_lifecycle("gui_overlay_applied", {
+    url,
+    file_count: stats.files,
+    used_native: stats.used_native,
+  });
 }
 
 async function apply_po_overlay(url, version_url, fs_path) {
@@ -575,31 +592,23 @@ async function apply_po_overlay(url, version_url, fs_path) {
     }
   }
 
-  let decompressed = pako.inflate(compressed);
-  let files = await jsUntar(decompressed.buffer);
   try {
     FS.mkdir(fs_path + "/po");
   }
   catch {}
-  let written = 0;
-  for (let file of files) {
-    let relative_path = file.name.startsWith("./")
-      ? file.name.substring(1)
-      : (file.name.startsWith("/") ? file.name : "/" + file.name);
-    let out_path = fs_path + relative_path;
-    if (out_path.endsWith("/")) {
-      try {
-        FS.mkdir(out_path.replace(/\/+$/, ""));
-      }
-      catch {}
-    }
-    else {
-      FS.writeFile(out_path, new Uint8Array(file.buffer));
-      file.buffer = null;
-      written++;
-    }
-  }
-  log_lifecycle("po_overlay_applied", {url, version: po_version, file_count: written, cached});
+  let stats = await unpack_gzip_tar_to_fs({
+    compressed,
+    fs: FS,
+    fs_path,
+    pako_impl: pako,
+  });
+  log_lifecycle("po_overlay_applied", {
+    url,
+    version: po_version,
+    file_count: stats.files,
+    used_native: stats.used_native,
+    cached,
+  });
 }
 
 async function load_data() {
