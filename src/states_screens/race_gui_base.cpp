@@ -428,6 +428,9 @@ void RaceGUIBase::drawPowerupIcons(const AbstractKart* kart,
     else
         y1 = viewport.UpperLeftCorner.Y  + (int)(20 * scaling.Y);
 
+    if (viewport.UpperLeftCorner.Y == 0 && irr_driver->getDevice()->getTopPadding() > 0)
+        y1 += irr_driver->getDevice()->getTopPadding();
+
     int x2 = 0;
 
     assert(powerup != NULL);
@@ -795,7 +798,12 @@ void RaceGUIBase::drawGlobalPlayerIcons(int bottom_margin)
     if (irr_driver->getDevice()->getLeftPadding() > 0)
         x_base += irr_driver->getDevice()->getLeftPadding();
     int y_base = 25;
-    unsigned int y_space = irr_driver->getActualScreenSize().Height - bottom_margin - y_base;
+    if (irr_driver->getDevice()->getTopPadding() > 0)
+        y_base += irr_driver->getDevice()->getTopPadding();
+    int effective_bottom_margin = std::max(bottom_margin,
+        std::max(0, (int)irr_driver->getDevice()->getBottomPadding()));
+    int avail_y = (int)irr_driver->getActualScreenSize().Height - effective_bottom_margin - y_base;
+    unsigned int y_space = (unsigned int)std::max(1, avail_y);
     // Special case : when 3 players play, use 4th window to display such stuff
     if (RaceManager::get()->getIfEmptyScreenSpaceExists())
     {
@@ -865,7 +873,7 @@ void RaceGUIBase::drawGlobalPlayerIcons(int bottom_margin)
 
     //where is the limit to hide last icons
     int y_icons_limit = irr_driver->getActualScreenSize().Height - 
-                                            bottom_margin - ICON_PLAYER_WIDTH;
+                                            effective_bottom_margin - ICON_PLAYER_WIDTH;
     if (RaceManager::get()->getIfEmptyScreenSpaceExists())
     {
         y_icons_limit = irr_driver->getActualScreenSize().Height - ICON_WIDTH;

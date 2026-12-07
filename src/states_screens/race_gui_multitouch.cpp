@@ -209,6 +209,9 @@ void RaceGUIMultitouch::createRaceGUI()
         w -= irr_driver->getDevice()->getRightPadding();
 
     const int h = irr_driver->getActualScreenSize().Height;
+    const int top_padding = std::max(0, (int)irr_driver->getDevice()->getTopPadding());
+    const int bottom_padding = std::max(0, (int)irr_driver->getDevice()->getBottomPadding());
+    const int h_bottom = std::max(1, h - bottom_padding);
     const float btn_size = 0.125f * h * scale;
     const float btn2_size = 0.35f * h * scale;
     const float margin = 0.075f * h * scale;
@@ -229,11 +232,11 @@ void RaceGUIMultitouch::createRaceGUI()
     float steering_wheel_margin = 0.6f * margin;
     float steering_wheel_x = steering_wheel_margin;
     steering_wheel_x += left_padding;
-    float steering_wheel_y = h - steering_wheel_margin - btn2_size;
+    float steering_wheel_y = h_bottom - steering_wheel_margin - btn2_size;
     float steering_accel_margin = margin;
     float steering_accel_x = steering_accel_margin;
     steering_accel_x += left_padding;
-    float steering_accel_y = h - steering_accel_margin - btn2_size;
+    float steering_accel_y = h_bottom - steering_accel_margin - btn2_size;
 
     if (UserConfigParams::m_multitouch_inverted)
     {
@@ -243,7 +246,7 @@ void RaceGUIMultitouch::createRaceGUI()
         steering_accel_x = w - btn2_size / 2 - steering_accel_margin;
     }
 
-    m_height = (unsigned int)(2 * col_size + margin / 2);
+    m_height = (unsigned int)(2 * col_size + margin / 2) + bottom_padding;
     
     if (use_tilt)
     {
@@ -259,22 +262,22 @@ void RaceGUIMultitouch::createRaceGUI()
     }
 
     m_device->addButton(BUTTON_ESCAPE,
-                        int(margin_top), int(margin_small),
+                        int(margin_top), int(top_padding + margin_small),
                         int(btn_small_size), int(btn_small_size));
     m_device->addButton(BUTTON_RESCUE,
-                        int(margin_top + col_small_size), int(margin_small),
+                        int(margin_top + col_small_size), int(top_padding + margin_small),
                         int(btn_small_size), int(btn_small_size));
     m_device->addButton(BUTTON_NITRO,
-                        int(second_column_x), int(h - 2 * col_size),
+                        int(second_column_x), int(h_bottom - 2 * col_size),
                         int(btn_size), int(btn_size));
     m_device->addButton(BUTTON_SKIDDING,
-                        int(second_column_x), int(h - 1 * col_size),
+                        int(second_column_x), int(h_bottom - 1 * col_size),
                         int(btn_size), int(btn_size));
     m_device->addButton(BUTTON_FIRE,
-                        int(first_column_x),  int(h - 2 * col_size),
+                        int(first_column_x),  int(h_bottom - 2 * col_size),
                         int(btn_size), int(btn_size));
     m_device->addButton(BUTTON_LOOK_BACKWARDS,
-                        int(first_column_x), int(h - 1 * col_size),
+                        int(first_column_x), int(h_bottom - 1 * col_size),
                         int(btn_size), int(btn_size));
 } // createRaceGUI
 
@@ -289,6 +292,10 @@ void RaceGUIMultitouch::createSpectatorGUI()
     const float scale = UserConfigParams::m_multitouch_scale;
 
     const int h = irr_driver->getActualScreenSize().Height;
+    const int top_padding = std::max(0, (int)irr_driver->getDevice()->getTopPadding());
+    const int bottom_padding = std::max(0, (int)irr_driver->getDevice()->getBottomPadding());
+    const int left_padding = std::max(0, (int)irr_driver->getDevice()->getLeftPadding());
+    const int h_bottom = std::max(1, h - bottom_padding);
     const float btn_size = 0.125f * h * scale;
     const float margin = 0.075f * h * scale;
     const float margin_top = 0.3f * h;
@@ -297,26 +304,26 @@ void RaceGUIMultitouch::createSpectatorGUI()
     const float btn_small_size = small_ratio * btn_size;
     const float margin_small = small_ratio * margin;
     
-    m_height = (unsigned int)(btn_size + 2 * margin);
+    m_height = (unsigned int)(btn_size + 2 * margin) + bottom_padding;
     
     m_device->addButton(BUTTON_ESCAPE,
-                        int(margin_top), int(margin_small),
+                        int(margin_top), int(top_padding + margin_small),
                         int(btn_small_size), int(btn_small_size));
                         
     m_device->addButton(BUTTON_CUSTOM,
-                    int(margin), int(h - margin - btn_size),
+                    int(left_padding + margin), int(h_bottom - margin - btn_size),
                     int(btn_size), int(btn_size), onCustomButtonPress);
     
     m_device->addButton(BUTTON_CUSTOM,
-                    int(margin * 2 + btn_size), int(h - margin - btn_size),
+                    int(left_padding + margin * 2 + btn_size), int(h_bottom - margin - btn_size),
                     int(btn_size), int(btn_size), onCustomButtonPress);
                     
     m_device->addButton(BUTTON_CUSTOM,
-                    int(margin * 3 + btn_size * 2), int(h - margin - btn_size),
+                    int(left_padding + margin * 3 + btn_size * 2), int(h_bottom - margin - btn_size),
                     int(btn_size), int(btn_size), onCustomButtonPress);
 
     m_device->addButton(BUTTON_CUSTOM,
-                    int(margin * 4 + btn_size * 3), int(h - margin - btn_size),
+                    int(left_padding + margin * 4 + btn_size * 3), int(h_bottom - margin - btn_size),
                     int(btn_size), int(btn_size), onCustomButtonPress);
 } // createSpectatorGUI
 

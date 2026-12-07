@@ -195,17 +195,22 @@ void RaceGUI::calculateMinimapSize()
     float scaling = std::min(irr_driver->getFrameSize().Height,  
                              irr_driver->getFrameSize().Width) / 480.0f;
     const float map_size = UserConfigParams::m_minimap_size * map_size_splitscreen;
-    const float top_margin = 3.5f * m_font_height;
+    const int top_pad    = std::max(0, irr_driver->getDevice()->getTopPadding());
+    const int bottom_pad = std::max(0, irr_driver->getDevice()->getBottomPadding());
+    const int left_pad   = std::max(0, irr_driver->getDevice()->getLeftPadding());
+    const int right_pad  = std::max(0, irr_driver->getDevice()->getRightPadding());
+    const float top_margin = top_pad + 3.5f * m_font_height;
     
     // Check if we have enough space for minimap when touch steering is enabled
     if (m_multitouch_gui != NULL  && !m_multitouch_gui->isSpectatorMode())
     {
         const float map_bottom = (float)(irr_driver->getActualScreenSize().Height - 
                                          m_multitouch_gui->getHeight());
+        const float avail_height = std::max(0.0f, map_bottom - top_margin);
         
-        if ((map_size + 20.0f) * scaling > map_bottom - top_margin)
+        if ((map_size + 20.0f) * scaling > avail_height)
         {
-            scaling = (map_bottom - top_margin) / (map_size + 20.0f);
+            scaling = avail_height / (map_size + 20.0f);
         }
         
         // Use some reasonable minimum scale, because minimap size can be 
@@ -225,8 +230,8 @@ void RaceGUI::calculateMinimapSize()
     if ((UserConfigParams::m_minimap_display == 1 && /*map on the right side*/
        RaceManager::get()->getNumLocalPlayers() == 1) || m_multitouch_gui)
     {
-        m_map_left          = (int)(irr_driver->getActualScreenSize().Width - 
-                                                        m_map_width - 10.0f*scaling);
+        m_map_left          = (int)((int)irr_driver->getActualScreenSize().Width - 
+                                                        right_pad - m_map_width - 10.0f*scaling);
         m_map_bottom        = (int)(3*irr_driver->getActualScreenSize().Height/4 - 
                                                         m_map_height);
     }
@@ -236,12 +241,12 @@ void RaceGUI::calculateMinimapSize()
         m_map_left          = (int)(irr_driver->getActualScreenSize().Width / 2);
         if (m_map_left + m_map_width > (int)irr_driver->getActualScreenSize().Width)
           m_map_left        = (int)(irr_driver->getActualScreenSize().Width - m_map_width);
-        m_map_bottom        = (int)( 10.0f * scaling);
+        m_map_bottom        = (int)(bottom_pad + 10.0f * scaling);
     }
     else // default, map in the bottom-left corner
     {
-        m_map_left          = (int)( 10.0f * scaling);
-        m_map_bottom        = (int)( 10.0f * scaling);
+        m_map_left          = (int)(left_pad + 10.0f * scaling);
+        m_map_bottom        = (int)(bottom_pad + 10.0f * scaling);
     }
 
     // Minimap is also rendered bigger via OpenGL, so find power-of-two again
@@ -253,15 +258,15 @@ void RaceGUI::calculateMinimapSize()
     // special case : when 3 players play, use available 4th space for such things
     if (RaceManager::get()->getIfEmptyScreenSpaceExists())
     {
-        m_map_left = irr_driver->getActualScreenSize().Width -
-                     m_map_width - (int)( 10.0f * scaling);
-        m_map_bottom        = (int)( 10.0f * scaling);
+        m_map_left = (int)irr_driver->getActualScreenSize().Width -
+                     right_pad - m_map_width - (int)( 10.0f * scaling);
+        m_map_bottom        = (int)(bottom_pad + 10.0f * scaling);
     }
     else if (m_multitouch_gui != NULL  && !m_multitouch_gui->isSpectatorMode())
     {
-        m_map_left = (int)((irr_driver->getActualScreenSize().Width - 
-                                                        m_map_width) * 0.95f);
-        m_map_bottom = (int)(irr_driver->getActualScreenSize().Height - 
+        m_map_left = std::max(0, (int)(((int)irr_driver->getActualScreenSize().Width - 
+                                        right_pad - m_map_width) * 0.95f));
+        m_map_bottom = (int)((int)irr_driver->getActualScreenSize().Height - 
                                                     top_margin - m_map_height);
     }
 }  // calculateMinimapSize
@@ -462,16 +467,25 @@ void RaceGUI::drawGlobalTimer()
             time_color = video::SColor(255,255,255,0);
     }
 
-    core::rect<s32> pos(irr_driver->getActualScreenSize().Width - dist_from_right,
-                        irr_driver->getActualScreenSize().Height*2/100,
-                        irr_driver->getActualScreenSize().Width,
-                        irr_driver->getActualScreenSize().Height*6/100);
+    const int right_pad = std::max(0, irr_driver->getDevice()->getRightPadding());
+    const int top_pad   = std::max(0, irr_driver->getDevice()->getTopPadding());
+    const int screen_w  = (int)irr_driver->getActualScreenSize().Width;
+    const int screen_h  = (int)irr_driver->getActualScreenSize().Height;
+
+    core::rect<s32> pos(screen_w - right_pad - dist_from_right,
+                        screen_h*2/100,
+                        screen_w - right_pad,
+                        screen_h*6/100);
 
     // special case : when 3 players play, use available 4th space for such things
     if (RaceManager::get()->getIfEmptyScreenSpaceExists())
     {
         pos -= core::vector2d<s32>(0, pos.LowerRightCorner.Y / 2);
-        pos += core::vector2d<s32>(0, irr_driver->getActualScreenSize().Height - irr_driver->getSplitscreenWindow(0).getHeight());
+        pos += core::vector2d<s32>(0, screen_h - irr_driver->getSplitscreenWindow(0).getHeight());
+    }
+    else if (top_pad > 0)
+    {
+        pos += core::vector2d<s32>(0, top_pad);
     }
 
     gui::ScalableFont* font = (use_digit_font ? GUIEngine::getHighresDigitFont() : GUIEngine::getFont());
@@ -542,10 +556,15 @@ void RaceGUI::drawLiveDifference()
     sw = core::stringw (StringUtils::timeToString(live_difference,3,
                         /* display_minutes_if_zero */ false).c_str() );
 
-    core::rect<s32> pos(irr_driver->getActualScreenSize().Width - dist_from_right,
-                        irr_driver->getActualScreenSize().Height*7/100,
-                        irr_driver->getActualScreenSize().Width,
-                        irr_driver->getActualScreenSize().Height*11/100);
+    const int right_pad = std::max(0, irr_driver->getDevice()->getRightPadding());
+    const int top_pad   = std::max(0, irr_driver->getDevice()->getTopPadding());
+    const int screen_w  = (int)irr_driver->getActualScreenSize().Width;
+    const int screen_h  = (int)irr_driver->getActualScreenSize().Height;
+
+    core::rect<s32> pos(screen_w - right_pad - dist_from_right,
+                        top_pad + screen_h*7/100,
+                        screen_w - right_pad,
+                        top_pad + screen_h*11/100);
 
     gui::ScalableFont* font = GUIEngine::getHighresDigitFont();
     font->setScale(1.0f);
@@ -1018,15 +1037,20 @@ void RaceGUI::drawSpeedEnergyRank(const AbstractKart* kart,
     int meter_width        = (int)(SPEEDWIDTH*min_ratio);
     int meter_height       = (int)(SPEEDWIDTH*min_ratio);
 
-    drawEnergyMeter(viewport.LowerRightCorner.X ,
-                    (int)(viewport.LowerRightCorner.Y),
+    const int right_pad = (viewport.LowerRightCorner.X == (int)irr_driver->getActualScreenSize().Width)
+        ? std::max(0, irr_driver->getDevice()->getRightPadding()) : 0;
+    const int bottom_pad = (viewport.LowerRightCorner.Y == (int)irr_driver->getActualScreenSize().Height)
+        ? std::max(0, irr_driver->getDevice()->getBottomPadding()) : 0;
+
+    drawEnergyMeter(viewport.LowerRightCorner.X - right_pad,
+                    (int)(viewport.LowerRightCorner.Y - bottom_pad),
                     kart, viewport, scaling);
 
     // First draw the meter (i.e. the background )
     // -------------------------------------------------------------------------
     core::vector2df offset;
-    offset.X = (float)(viewport.LowerRightCorner.X-meter_width) - 24.0f*scaling.X;
-    offset.Y = viewport.LowerRightCorner.Y-10.0f*scaling.Y;
+    offset.X = (float)(viewport.LowerRightCorner.X - right_pad - meter_width) - 24.0f*scaling.X;
+    offset.Y = (float)(viewport.LowerRightCorner.Y - bottom_pad) - 10.0f*scaling.Y;
 
     const core::rect<s32> meter_pos((int)offset.X,
                                     (int)(offset.Y-meter_height),
@@ -1272,23 +1296,31 @@ void RaceGUI::drawLap(const AbstractKart* kart,
 
     World *world = World::getWorld();
 
+    const int screen_w   = (int)irr_driver->getActualScreenSize().Width;
+    const int screen_h   = (int)irr_driver->getActualScreenSize().Height;
+    const int top_pad    = (viewport.UpperLeftCorner.Y == 0)
+        ? std::max(0, irr_driver->getDevice()->getTopPadding()) : 0;
+    const int right_pad  = (viewport.LowerRightCorner.X == screen_w)
+        ? std::max(0, irr_driver->getDevice()->getRightPadding()) : 0;
+    const int right_edge = viewport.LowerRightCorner.X - right_pad;
+
     core::recti pos;
     
-    pos.UpperLeftCorner.Y = viewport.UpperLeftCorner.Y + m_font_height;
+    pos.UpperLeftCorner.Y = viewport.UpperLeftCorner.Y + top_pad + m_font_height;
 
     // If the time display in the top right is in this viewport,
     // move the lap/rank display down a little bit so that it is
     // displayed under the time.
     if (viewport.UpperLeftCorner.Y == 0 &&
-        viewport.LowerRightCorner.X == (int)(irr_driver->getActualScreenSize().Width) &&
+        viewport.LowerRightCorner.X == screen_w &&
         !RaceManager::get()->getIfEmptyScreenSpaceExists()) 
     {
-        pos.UpperLeftCorner.Y = irr_driver->getActualScreenSize().Height*12/100;
+        pos.UpperLeftCorner.Y = top_pad + screen_h*12/100;
     }
     pos.LowerRightCorner.Y  = viewport.LowerRightCorner.Y+20;
-    pos.UpperLeftCorner.X   = viewport.LowerRightCorner.X
+    pos.UpperLeftCorner.X   = right_edge
                             - m_lap_width - 10;
-    pos.LowerRightCorner.X  = viewport.LowerRightCorner.X;
+    pos.LowerRightCorner.X  = right_edge;
 
     // Draw CTF / soccer scores with red score - blue score (score limit)
     CaptureTheFlag* ctf = dynamic_cast<CaptureTheFlag*>(World::getWorld());
@@ -1305,9 +1337,9 @@ void RaceGUI::drawLap(const AbstractKart* kart,
     if (!ctf && ffa && hit_capture_limit != -1)
     {
         int icon_width = irr_driver->getActualScreenSize().Height/19;
-        core::rect<s32> indicator_pos(viewport.LowerRightCorner.X - (icon_width+10),
+        core::rect<s32> indicator_pos(right_edge - (icon_width+10),
                                     pos.UpperLeftCorner.Y,
-                                    viewport.LowerRightCorner.X - 10,
+                                    right_edge - 10,
                                     pos.UpperLeftCorner.Y + icon_width);
         core::rect<s32> source_rect(core::position2d<s32>(0,0),
                                                 m_champion->getSize());
@@ -1339,9 +1371,9 @@ void RaceGUI::drawLap(const AbstractKart* kart,
                 + StringUtils::toWString(score_limit)).c_str());
             pos.UpperLeftCorner.X -= d.Width / 2;
             int icon_width = irr_driver->getActualScreenSize().Height/19;
-            core::rect<s32> indicator_pos(viewport.LowerRightCorner.X - (icon_width+10),
+            core::rect<s32> indicator_pos(right_edge - (icon_width+10),
                                         pos.UpperLeftCorner.Y,
-                                        viewport.LowerRightCorner.X - 10,
+                                        right_edge - 10,
                                         pos.UpperLeftCorner.Y + icon_width);
             core::rect<s32> source_rect(core::position2d<s32>(0,0),
                                                     m_champion->getSize());
@@ -1386,9 +1418,9 @@ void RaceGUI::drawLap(const AbstractKart* kart,
 
 
     int icon_width = irr_driver->getActualScreenSize().Height/19;
-    core::rect<s32> indicator_pos(viewport.LowerRightCorner.X - (icon_width+10),
+    core::rect<s32> indicator_pos(right_edge - (icon_width+10),
                                   pos.UpperLeftCorner.Y,
-                                  viewport.LowerRightCorner.X - 10,
+                                  right_edge - 10,
                                   pos.UpperLeftCorner.Y + icon_width);
     core::rect<s32> source_rect(core::position2d<s32>(0,0),
                                                m_lap_flag->getSize());
