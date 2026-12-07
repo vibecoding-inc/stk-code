@@ -328,6 +328,22 @@ scene::IAnimatedMesh* SPMeshLoader::createMesh(io::IReadFile* f)
         // Because the last frame in spm is usable
         cmesh->AnimationFrames = (float)m_frame_count + 1.0f;
     }
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    if (cmesh && !real_spm)
+    {
+        // Upload mesh geometry to WebGL VBOs instead of re-streaming client-side
+        // vertex/index arrays through Emscripten's -sFULL_ES2 emulation every frame.
+        if (has_armature)
+        {
+            cmesh->setHardwareMappingHint(scene::EHM_DYNAMIC, scene::EBT_VERTEX);
+            cmesh->setHardwareMappingHint(scene::EHM_STATIC, scene::EBT_INDEX);
+        }
+        else
+        {
+            cmesh->setHardwareMappingHint(scene::EHM_STATIC);
+        }
+    }
+#endif
     m_all_armatures.clear();
     m_to_bind_pose_matrices.clear();
     m_joints.clear();

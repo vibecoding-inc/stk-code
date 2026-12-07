@@ -39,6 +39,18 @@ namespace scene
 	class IMeshBuffer : public virtual IReferenceCounted
 	{
 	public:
+		typedef void (*MeshBufferDestroyCallback)(const IMeshBuffer*);
+		static MeshBufferDestroyCallback OnMeshBufferDestroyed;
+
+		IMeshBuffer() : HasHardwareBuffer(false) {}
+
+		virtual ~IMeshBuffer()
+		{
+			if (HasHardwareBuffer && OnMeshBufferDestroyed)
+				OnMeshBufferDestroyed(this);
+		}
+
+		void setHasHardwareBuffer(bool val) const { HasHardwareBuffer = val; }
 
 		//! Get the material of this meshbuffer
 		/** \return Material of this buffer. */
@@ -157,6 +169,9 @@ namespace scene
 		//! Get the currently used ID for identification of changes.
 		/** This shouldn't be used for anything outside the VideoDriver. */
 		virtual u32 getChangedID_Index() const = 0;
+
+	private:
+		mutable bool HasHardwareBuffer;
 	};
 
 } // end namespace scene

@@ -35,7 +35,8 @@ void FixedPipelineRenderer::onLoadWorld()
 
 void FixedPipelineRenderer::onUnloadWorld()
 {
-    
+    if (irr_driver && irr_driver->getVideoDriver())
+        irr_driver->getVideoDriver()->removeAllHardwareBuffers();
 }
 
 void FixedPipelineRenderer::render(float dt, bool is_loading)

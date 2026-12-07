@@ -125,6 +125,7 @@ namespace video
 	//! destructor
 	COGLES2Driver::~COGLES2Driver()
 	{
+		removeAllHardwareBuffers();
 		cleanUp();
 
 		if (BridgeCalls)
@@ -538,10 +539,9 @@ namespace video
 		const u32 vertexCount = mb->getVertexCount();
 		const E_VERTEX_TYPE vType = mb->getVertexType();
 		const u32 vertexSize = getVertexPitchFromType(vType);
-
-		//buffer vertex data, and convert colours...
-		core::array<c8> buffer(vertexSize * vertexCount);
-		memcpy(buffer.pointer(), vertices, vertexSize * vertexCount);
+		const u32 byteSize = vertexCount * vertexSize;
+		if (!vertices || !byteSize)
+			return false;
 
 		//get or create buffer
 		bool newBuffer = false;
@@ -551,30 +551,32 @@ namespace video
 			if (!HWBuffer->vbo_verticesID) return false;
 			newBuffer = true;
 		}
-		else if (HWBuffer->vbo_verticesSize < vertexCount*vertexSize)
+		else if (HWBuffer->vbo_verticesSize < byteSize)
 		{
 			newBuffer = true;
 		}
 
+		const GLenum usage =
+			(HWBuffer->Mapped_Vertex == scene::EHM_STATIC) ? GL_STATIC_DRAW :
+			(HWBuffer->Mapped_Vertex == scene::EHM_DYNAMIC) ? GL_DYNAMIC_DRAW :
+			GL_STREAM_DRAW;
+
 		glBindBuffer(GL_ARRAY_BUFFER, HWBuffer->vbo_verticesID);
 
-		//copy data to graphics card
-		glGetError(); // clear error storage
-		if (!newBuffer)
-			glBufferSubData(GL_ARRAY_BUFFER, 0, vertexCount * vertexSize, buffer.const_pointer());
+		// For dynamic/stream buffers, re-specify via glBufferData so WebGL/ANGLE/Mesa
+		// can orphan the old backing store instead of stalling the pipeline on in-place
+		// glBufferSubData. Also avoid synchronous glGetError() round-trips on every upload.
+		if (!newBuffer && HWBuffer->Mapped_Vertex == scene::EHM_STATIC)
+			glBufferSubData(GL_ARRAY_BUFFER, 0, byteSize, vertices);
 		else
 		{
-			HWBuffer->vbo_verticesSize = vertexCount * vertexSize;
-
-			if (HWBuffer->Mapped_Vertex == scene::EHM_STATIC)
-				glBufferData(GL_ARRAY_BUFFER, vertexCount * vertexSize, buffer.const_pointer(), GL_STATIC_DRAW);
-			else
-				glBufferData(GL_ARRAY_BUFFER, vertexCount * vertexSize, buffer.const_pointer(), GL_DYNAMIC_DRAW);
+			HWBuffer->vbo_verticesSize = byteSize;
+			glBufferData(GL_ARRAY_BUFFER, byteSize, vertices, usage);
 		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-		return (glGetError() == GL_NO_ERROR);
+		return true;
 	}
 
 
@@ -607,6 +609,10 @@ namespace video
 			}
 		}
 
+		const u32 byteSize = indexCount * indexSize;
+		if (!indices || !byteSize)
+			return false;
+
 		//get or create buffer
 		bool newBuffer = false;
 		if (!HWBuffer->vbo_indicesID)
@@ -615,30 +621,29 @@ namespace video
 			if (!HWBuffer->vbo_indicesID) return false;
 			newBuffer = true;
 		}
-		else if (HWBuffer->vbo_indicesSize < indexCount*indexSize)
+		else if (HWBuffer->vbo_indicesSize < byteSize)
 		{
 			newBuffer = true;
 		}
 
+		const GLenum usage =
+			(HWBuffer->Mapped_Index == scene::EHM_STATIC) ? GL_STATIC_DRAW :
+			(HWBuffer->Mapped_Index == scene::EHM_DYNAMIC) ? GL_DYNAMIC_DRAW :
+			GL_STREAM_DRAW;
+
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, HWBuffer->vbo_indicesID);
 
-		//copy data to graphics card
-		glGetError(); // clear error storage
-		if (!newBuffer)
-			glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, indexCount * indexSize, indices);
+		if (!newBuffer && HWBuffer->Mapped_Index == scene::EHM_STATIC)
+			glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, byteSize, indices);
 		else
 		{
-			HWBuffer->vbo_indicesSize = indexCount * indexSize;
-
-			if (HWBuffer->Mapped_Index == scene::EHM_STATIC)
-				glBufferData(GL_ELEMENT_ARRAY_BUFFER, indexCount * indexSize, indices, GL_STATIC_DRAW);
-			else
-				glBufferData(GL_ELEMENT_ARRAY_BUFFER, indexCount * indexSize, indices, GL_DYNAMIC_DRAW);
+			HWBuffer->vbo_indicesSize = byteSize;
+			glBufferData(GL_ELEMENT_ARRAY_BUFFER, byteSize, indices, usage);
 		}
 
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
-		return (glGetError() == GL_NO_ERROR);
+		return true;
 	}
 
 
@@ -688,6 +693,7 @@ namespace video
 
 		//add to map
 		HWBufferMap.insert(HWBuffer->MeshBuffer, HWBuffer);
+		HWBuffer->MeshBuffer->setHasHardwareBuffer(true);
 
 		HWBuffer->ChangedID_Vertex = HWBuffer->MeshBuffer->getChangedID_Vertex();
 		HWBuffer->ChangedID_Index = HWBuffer->MeshBuffer->getChangedID_Index();
@@ -738,7 +744,8 @@ namespace video
 
 		SHWBufferLink_opengl *HWBuffer = (SHWBufferLink_opengl*)_HWBuffer;
 
-		updateHardwareBuffer(HWBuffer); //check if update is needed
+		if (!updateHardwareBuffer(HWBuffer)) //check if update is needed
+			return;
 
 		HWBuffer->LastUsed = 0;//reset count
 
@@ -746,13 +753,13 @@ namespace video
 		const void *vertices = mb->getVertices();
 		const void *indexList = mb->getIndices();
 
-		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER)
+		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER && HWBuffer->vbo_verticesID)
 		{
 			glBindBuffer(GL_ARRAY_BUFFER, HWBuffer->vbo_verticesID);
 			vertices = 0;
 		}
 
-		if (HWBuffer->Mapped_Index != scene::EHM_NEVER)
+		if (HWBuffer->Mapped_Index != scene::EHM_NEVER && HWBuffer->vbo_indicesID)
 		{
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, HWBuffer->vbo_indicesID);
 			indexList = 0;
@@ -760,14 +767,14 @@ namespace video
 
 
 		drawVertexPrimitiveList(vertices, mb->getVertexCount(),
-				indexList, mb->getIndexCount() / 3,
-				mb->getVertexType(), scene::EPT_TRIANGLES,
+				indexList, indiceToPrimitiveCount(mb->getPrimitiveType(), mb->getIndexCount()),
+				mb->getVertexType(), mb->getPrimitiveType(),
 				mb->getIndexType());
 
-		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER)
+		if (HWBuffer->Mapped_Vertex != scene::EHM_NEVER && HWBuffer->vbo_verticesID)
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 
-		if (HWBuffer->Mapped_Index != scene::EHM_NEVER)
+		if (HWBuffer->Mapped_Index != scene::EHM_NEVER && HWBuffer->vbo_indicesID)
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	}
 

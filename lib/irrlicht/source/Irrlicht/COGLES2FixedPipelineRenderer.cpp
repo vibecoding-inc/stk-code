@@ -15,6 +15,7 @@
 #include "COGLES2Driver.h"
 
 #include "ge_render_info.hpp"
+#include <cstring>
 
 namespace irr
 {
@@ -25,20 +26,40 @@ namespace video
 COGLES2FixedPipelineRenderer::COGLES2FixedPipelineRenderer(const c8* vertexShaderProgram,
 							const c8* pixelShaderProgram, E_MATERIAL_TYPE baseMaterial,
 							COGLES2Driver* driver)
-	: COGLES2MaterialRenderer(driver, 0, baseMaterial)
+	: COGLES2MaterialRenderer(driver, 0, baseMaterial),
+	  HueChangeID(-1), VertexColorID(-1), MaterialTypeID(-1),
+	  WorldMatrixID(-1), MvpMatrixID(-1), TextureUsage0ID(-1),
+	  TextureTrans0ID(-1), TextureUnit0ID(-1),
+	  UniformsInitialized(false), LastHueChange(0.0f),
+	  LastVertexColor(1.0f, 1.0f, 1.0f, 1.0f), LastMaterialType(-1),
+	  LastTextureUsage0(-1), LastTextureUnit0(-1)
 {
 	#ifdef _DEBUG
 	setDebugName("COGLES2FixedPipelineRenderer");
 	#endif
 	yy = (int)baseMaterial;
 	int Temp = 0;
+	memset(LastWorldMatrix, 0, sizeof(LastWorldMatrix));
+	memset(LastMvpMatrix, 0, sizeof(LastMvpMatrix));
+	LastTextureTrans0[0] = 0.0f;
+	LastTextureTrans0[1] = 0.0f;
 
 	SharedRenderer = reinterpret_cast<COGLES2MaterialRenderer*>(driver->getMaterialRenderer(EMT_SOLID));
 
 	if (SharedRenderer)
 		SharedRenderer->grab();
 	else
+	{
 		init(Temp, vertexShaderProgram, pixelShaderProgram, false);
+		HueChangeID     = getPixelShaderConstantID("uHueChange");
+		VertexColorID   = getPixelShaderConstantID("uVertexColor");
+		MaterialTypeID  = getPixelShaderConstantID("uMaterialType");
+		WorldMatrixID   = getPixelShaderConstantID("uWorldMatrix");
+		MvpMatrixID     = getPixelShaderConstantID("uMvpMatrix");
+		TextureUsage0ID = getPixelShaderConstantID("uTextureUsage0");
+		TextureTrans0ID = getVertexShaderConstantID("uTextureTrans0");
+		TextureUnit0ID  = getPixelShaderConstantID("uTextureUnit0");
+	}
 }
 
 
@@ -148,43 +169,70 @@ bool COGLES2FixedPipelineRenderer::OnRender(IMaterialRendererServices* service, 
 			hue_change = Driver->getCurrentMaterial().getRenderInfo()->getHue();
 			vertex_color = video::SColorf(Driver->getCurrentMaterial().getRenderInfo()->getVertexColor());
 		}
-		IMaterialRendererServices::setPixelShaderConstant("uHueChange", &hue_change, 1);
-		IMaterialRendererServices::setPixelShaderConstant("uVertexColor", &vertex_color.r, 4);
 
-		IMaterialRendererServices::setPixelShaderConstant("uMaterialType", &materialType, 1);
+		if (!UniformsInitialized || LastHueChange != hue_change)
+		{
+			setPixelShaderConstant(HueChangeID, &hue_change, 1);
+			LastHueChange = hue_change;
+		}
+		if (!UniformsInitialized ||
+			LastVertexColor.r != vertex_color.r || LastVertexColor.g != vertex_color.g ||
+			LastVertexColor.b != vertex_color.b || LastVertexColor.a != vertex_color.a)
+		{
+			setPixelShaderConstant(VertexColorID, &vertex_color.r, 4);
+			LastVertexColor = vertex_color;
+		}
+		if (!UniformsInitialized || LastMaterialType != materialType)
+		{
+			setPixelShaderConstant(MaterialTypeID, &materialType, 1);
+			LastMaterialType = materialType;
+		}
 
 		/* Transform Matrices Upload */
 
-		core::matrix4 world = Driver->getTransform(ETS_WORLD);
-		IMaterialRendererServices::setPixelShaderConstant("uWorldMatrix", world.pointer(), 16);
+		const core::matrix4& world = Driver->getTransform(ETS_WORLD);
+		if (!UniformsInitialized || memcmp(LastWorldMatrix, world.pointer(), sizeof(LastWorldMatrix)) != 0)
+		{
+			setPixelShaderConstant(WorldMatrixID, world.pointer(), 16);
+			memcpy(LastWorldMatrix, world.pointer(), sizeof(LastWorldMatrix));
+		}
 
 		core::matrix4 worldViewProj = Driver->getTransform(video::ETS_PROJECTION);
 		worldViewProj *= Driver->getTransform(video::ETS_VIEW);
-		worldViewProj *= Driver->getTransform(ETS_WORLD);
-		IMaterialRendererServices::setPixelShaderConstant("uMvpMatrix", worldViewProj.pointer(), 16);
+		worldViewProj *= world;
+		if (!UniformsInitialized || memcmp(LastMvpMatrix, worldViewProj.pointer(), sizeof(LastMvpMatrix)) != 0)
+		{
+			setPixelShaderConstant(MvpMatrixID, worldViewProj.pointer(), 16);
+			memcpy(LastMvpMatrix, worldViewProj.pointer(), sizeof(LastMvpMatrix));
+		}
 
 		/* Textures Upload */
 
 		s32 TextureUsage0 = Driver->isActiveTexture(0);
-		//s32 TextureUsage1 = Driver->isActiveTexture(1);
-
-		IMaterialRendererServices::setPixelShaderConstant("uTextureUsage0", &TextureUsage0, 1);
-		//IMaterialRendererServices::setPixelShaderConstant("uTextureUsage1", &TextureUsage1, 1);
+		if (!UniformsInitialized || LastTextureUsage0 != TextureUsage0)
+		{
+			setPixelShaderConstant(TextureUsage0ID, &TextureUsage0, 1);
+			LastTextureUsage0 = TextureUsage0;
+		}
 
 		const irr::core::matrix4& textureMatrix0 = Driver->getCurrentMaterial().getTextureMatrix(0);
-		//core::matrix4 textureMatrix1 = Driver->getTransform(video::ETS_TEXTURE_0);
+		if (!UniformsInitialized ||
+			LastTextureTrans0[0] != textureMatrix0[8] ||
+			LastTextureTrans0[1] != textureMatrix0[9])
+		{
+			setVertexShaderConstant(TextureTrans0ID, &textureMatrix0[8], 2);
+			LastTextureTrans0[0] = textureMatrix0[8];
+			LastTextureTrans0[1] = textureMatrix0[9];
+		}
 
-		IMaterialRendererServices::setVertexShaderConstant("uTextureTrans0", &textureMatrix0[8], 2);
-		//IMaterialRendererServices::setPixelShaderConstant("uTextureMatrix1", textureMatrix1.pointer(), 16);
+		s32 TextureUnit0 = second_texture ? 1 : 0;
+		if (!UniformsInitialized || LastTextureUnit0 != TextureUnit0)
+		{
+			setPixelShaderConstant(TextureUnit0ID, &TextureUnit0, 1);
+			LastTextureUnit0 = TextureUnit0;
+		}
 
-		s32 TextureUnit0 = 0;
-		//s32 TextureUnit1 = 1;
-		
-		if (second_texture)
-			TextureUnit0 = 1;
-
-		IMaterialRendererServices::setPixelShaderConstant("uTextureUnit0", &TextureUnit0, 1);
-		//IMaterialRendererServices::setPixelShaderConstant("uTextureUnit1", &TextureUnit1, 1);
+		UniformsInitialized = true;
 
 		return true;
 	}

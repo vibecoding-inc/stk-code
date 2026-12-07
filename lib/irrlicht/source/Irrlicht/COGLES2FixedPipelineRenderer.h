@@ -39,6 +39,25 @@ public:
 protected:
 	int yy;
 	COGLES2MaterialRenderer* SharedRenderer;
+
+	s32 HueChangeID;
+	s32 VertexColorID;
+	s32 MaterialTypeID;
+	s32 WorldMatrixID;
+	s32 MvpMatrixID;
+	s32 TextureUsage0ID;
+	s32 TextureTrans0ID;
+	s32 TextureUnit0ID;
+
+	bool UniformsInitialized;
+	f32 LastHueChange;
+	video::SColorf LastVertexColor;
+	s32 LastMaterialType;
+	f32 LastWorldMatrix[16];
+	f32 LastMvpMatrix[16];
+	s32 LastTextureUsage0;
+	f32 LastTextureTrans0[2];
+	s32 LastTextureUnit0;
 };
 
 

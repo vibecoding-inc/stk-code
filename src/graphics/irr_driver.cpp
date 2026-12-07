@@ -888,6 +888,12 @@ begin:
         // does not set the 'enable mipmap' flag.
         m_scene_manager->getParameters()
             ->setAttribute(scene::B3D_LOADER_IGNORE_MIPMAP_FLAG, true);
+#ifdef __EMSCRIPTEN__
+        // Irrlicht defaults MinVertexCountForVBO to 500, which forces smaller
+        // static meshes (props, wheels, track chunks) onto Emscripten's slow
+        // client-side vertex array upload path every frame.
+        m_video_driver->setMinHardwareBufferVertexCount(1);
+#endif
     } // If showing graphics
 
     // Initialize material2D
@@ -1478,6 +1484,21 @@ scene::ISceneNode *IrrDriver::addMesh(scene::IMesh *mesh,
 #else
     if (!CVS->isGLSL())
     {
+#ifdef __EMSCRIPTEN__
+        if (mesh)
+        {
+            for (unsigned i = 0; i < mesh->getMeshBufferCount(); i++)
+            {
+                scene::IMeshBuffer* mb = mesh->getMeshBuffer(i);
+                if (mb &&
+                    mb->getHardwareMappingHint_Vertex() == scene::EHM_NEVER &&
+                    mb->getHardwareMappingHint_Index() == scene::EHM_NEVER)
+                {
+                    mb->setHardwareMappingHint(scene::EHM_STATIC);
+                }
+            }
+        }
+#endif
         scene::ISceneNode* node = m_scene_manager->addMeshSceneNode(mesh, parent);
         node->resetFirstRenderInfo(render_info);
         return node;
@@ -1672,6 +1693,11 @@ void IrrDriver::removeNode(scene::ISceneNode *node)
  */
 void IrrDriver::removeMeshFromCache(scene::IMesh *mesh)
 {
+    if (mesh && m_video_driver)
+    {
+        for (unsigned i = 0; i < mesh->getMeshBufferCount(); i++)
+            m_video_driver->removeHardwareBuffer(mesh->getMeshBuffer(i));
+    }
     m_scene_manager->getMeshCache()->removeMesh(mesh);
 }   // removeMeshFromCache
 

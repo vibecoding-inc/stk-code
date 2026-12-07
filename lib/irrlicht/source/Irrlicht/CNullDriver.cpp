@@ -19,6 +19,11 @@
 
 namespace irr
 {
+namespace scene
+{
+IMeshBuffer::MeshBufferDestroyCallback IMeshBuffer::OnMeshBufferDestroyed = 0;
+}
+
 namespace video
 {
 
@@ -83,12 +88,25 @@ IImageWriter* createImageWriterPNG();
 //! creates a writer which is able to save ppm images
 IImageWriter* createImageWriterPPM();
 
+namespace
+{
+	CNullDriver* ActiveHWBufferDriver = 0;
+
+	void onMeshBufferDestroyed(const scene::IMeshBuffer* mb)
+	{
+		if (ActiveHWBufferDriver && mb)
+			ActiveHWBufferDriver->removeHardwareBuffer(mb);
+	}
+}
+
 //! constructor
 CNullDriver::CNullDriver(io::IFileSystem* io, const core::dimension2d<u32>& screenSize)
 : FileSystem(io), MeshManipulator(0), ViewPort(0,0,0,0), ScreenSize(screenSize),
 	PrimitivesDrawn(0), MinVertexCountForVBO(500), TextureCreationFlags(0),
 	OverrideMaterial2DEnabled(false), AllowZWriteOnTransparent(false)
 {
+	ActiveHWBufferDriver = this;
+	scene::IMeshBuffer::OnMeshBufferDestroyed = &onMeshBufferDestroyed;
 	#ifdef _DEBUG
 	setDebugName("CNullDriver");
 	#endif
@@ -192,6 +210,12 @@ CNullDriver::~CNullDriver()
 
 	// delete hardware mesh buffers
 	removeAllHardwareBuffers();
+
+	if (ActiveHWBufferDriver == this)
+	{
+		ActiveHWBufferDriver = 0;
+		scene::IMeshBuffer::OnMeshBufferDestroyed = 0;
+	}
 }
 
 
@@ -1585,6 +1609,8 @@ void CNullDriver::deleteHardwareBuffer(SHWBufferLink *HWBuffer)
 {
 	if (!HWBuffer)
 		return;
+	if (HWBuffer->MeshBuffer)
+		HWBuffer->MeshBuffer->setHasHardwareBuffer(false);
 	HWBufferMap.remove(HWBuffer->MeshBuffer);
 	delete HWBuffer;
 }
