@@ -547,11 +547,7 @@ bool CIrrDeviceSDL::createWindow()
 	}
 
 	u32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
-// On Emscripten, viewport.js scales the requested window size by a capped DPR
-// (default <= 1.5x) so high-DPR phones and 4K displays don't over-allocate the
-// WebGL drawing buffer; omit SDL_WINDOW_ALLOW_HIGHDPI so SDL2 uses our exact
-// render dimensions directly while still mapping CSS mouse/touch events.
-#if !defined(ANDROID) && !defined(__SWITCH__) && !defined(__EMSCRIPTEN__)
+#if !defined(ANDROID) && !defined(__SWITCH__)
 	if (CreationParams.DriverType == video::EDT_OPENGL ||
 		CreationParams.DriverType == video::EDT_OGLES2 ||
 		CreationParams.DriverType == video::EDT_VULKAN)
