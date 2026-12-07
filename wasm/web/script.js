@@ -19,8 +19,10 @@ import { create_scoreboard_sharer, is_discord_share_available } from "/discord-s
 import { create_discord_presence } from "/discord-presence.js";
 import { create_lan_bridge, resolve_ws_url } from "/lan-bridge.js";
 import {
+  build_discord_avatar_url,
   create_discord_avatar_cache,
   create_participant_avatar_sync,
+  resolve_discord_cdn_base,
 } from "/discord-avatars.js";
 import { create_time_trials_bridge } from "/time-trials.js";
 import {
@@ -73,6 +75,7 @@ let data_version = 1;
 // DOM references
 let info_container = document.getElementById("info_container");
 let stk_backdrop = document.getElementById("stk_backdrop");
+let context_pill = document.getElementById("context_pill");
 let context_tag = document.getElementById("context_tag");
 let context_avatars = document.getElementById("context_avatars");
 let context_title = document.getElementById("context_title");
@@ -156,6 +159,10 @@ let is_paused_for_quality = false;
 let is_ready_to_launch = false;
 let game_launched = false;
 let discord_unavailable = false;
+let discord_context_resolved = false;
+let wasm_runtime_ready = false;
+let early_boot_promise = null;
+let manifest_promise = null;
 
 let tutorial_open = false;
 let tutorial_step = 0;
@@ -394,6 +401,12 @@ function render_quality_chip() {
 }
 
 function render_context_pill() {
+  if (!discord_context_resolved || discord_unavailable) {
+    if (context_pill) context_pill.hidden = true;
+    return;
+  }
+  if (context_pill) context_pill.hidden = false;
+
   let pending_tt = launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null);
   let desc = describe_launch_mode(pending_tt);
 
@@ -1326,8 +1339,44 @@ async function init_discord() {
 // ============================================================
 // Preparation (Auto-Load) & Launch Pipeline
 // ============================================================
+function start_preconnect_if_needed() {
+  if (
+    !launch_context ||
+    !launch_context.connect_to_lobby ||
+    preconnect_promise ||
+    !globalThis.stkLanBridge ||
+    typeof globalThis.stkLanBridge.preconnect !== "function"
+  ) {
+    return;
+  }
+  preconnect_promise = globalThis.stkLanBridge.preconnect({
+    on_status: (st) => {
+      if (is_paused_for_quality || !wasm_runtime_ready || loaded_data_quality !== selected_quality) {
+        return;
+      }
+      if (st === "ready") {
+        set_loading_state({text: i18n.t("statusServer"), percent: 99, indeterminate: false});
+      }
+      else {
+        set_loading_state({text: i18n.t("statusServer"), percent: 96, indeterminate: true});
+      }
+    },
+  }).catch((err) => {
+    preconnect_promise = null;
+    throw err;
+  });
+}
+
+function get_early_loading_label() {
+  let pending_tt = launch_context ? launch_context.time_trial : (globalThis.stkPendingTimeTrial || null);
+  let desc = describe_launch_mode(pending_tt);
+  if (desc.kind === "daily") return i18n.t("statusDaily");
+  if (desc.kind === "timetrial") return i18n.t("statusTT");
+  return i18n.t("statusEngine");
+}
+
 async function prepare_game() {
-  if (!launch_context || game_launched || discord_unavailable) return;
+  if (!wasm_runtime_ready || !launch_context || game_launched || discord_unavailable) return;
 
   let my_gen = ++load_generation;
   if (load_abort_controller) {
@@ -1355,31 +1404,9 @@ async function prepare_game() {
     viewport: `${window.innerWidth}x${window.innerHeight}`,
   });
 
-  // Warm the multiplayer Activity server in parallel with asset unpacking so
-  // cold server launches do not block after assets finish.
-  if (
-    connect_to_lobby &&
-    !preconnect_promise &&
-    globalThis.stkLanBridge &&
-    typeof globalThis.stkLanBridge.preconnect === "function"
-  ) {
-    preconnect_promise = globalThis.stkLanBridge.preconnect({
-      on_status: (st) => {
-        if (load_generation !== my_gen || is_paused_for_quality || loaded_data_quality !== selected_quality) {
-          return;
-        }
-        if (st === "ready") {
-          set_loading_state({text: i18n.t("statusServer"), percent: 99, indeterminate: false});
-        }
-        else {
-          set_loading_state({text: i18n.t("statusServer"), percent: 96, indeterminate: true});
-        }
-      },
-    }).catch((err) => {
-      preconnect_promise = null;
-      throw err;
-    });
-  }
+  // Warm the multiplayer Activity server in parallel with asset unpacking
+  // (if early Discord boot did not already start it).
+  start_preconnect_if_needed();
 
   try {
     await load_data(quality, signal);
@@ -1570,6 +1597,15 @@ function close_quality_picker({apply = false} = {}) {
   render_quality_chip();
   render_quality_modal();
 
+  if (!wasm_runtime_ready) {
+    set_loading_state({
+      text: get_early_loading_label(),
+      indeterminate: true,
+      paused: false,
+    });
+    return;
+  }
+
   if (changed) {
     is_ready_to_launch = false;
     update_progress_ui();
@@ -1702,68 +1738,44 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ============================================================
-// Emscripten Runtime Bootstrap (main)
+// Early Discord Auth & UI Context Boot (Parallel with WASM)
 // ============================================================
-async function main() {
-  globalThis.ready = true;
-  init_telemetry_collector();
-  log_lifecycle("runtime_ready");
-  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
-
-  await load_config();
-  log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled)});
-
+async function preview_lobby_participants_early() {
   try {
-    let version = await get_data_version();
-    if (telemetry) {
-      telemetry.enrich({
-        build_version: String(version),
-        quality: selected_quality,
+    let sdk = globalThis.discordSdk;
+    if (!sdk || !sdk.commands || typeof sdk.commands.getInstanceConnectedParticipants !== "function") {
+      return;
+    }
+    let res = await sdk.commands.getInstanceConnectedParticipants();
+    if (!res || !Array.isArray(res.participants) || res.participants.length === 0) {
+      return;
+    }
+    if (lobby_participants.length > 0) return;
+    let cdn_base = resolve_discord_cdn_base();
+    lobby_participants = res.participants
+      .filter((u) => u && u.id)
+      .map((u) => {
+        let user_id = String(u.id);
+        let display_name = u.nickname || u.global_name || u.username || "Player";
+        return {
+          user_id,
+          username: u.username || "Player",
+          display_name,
+          avatar_url: build_discord_avatar_url({
+            user_id,
+            avatar: u.avatar ? String(u.avatar) : null,
+            cdn_base,
+            size: 64,
+          }),
+        };
       });
-    }
+    render_context_pill();
   }
   catch {}
+}
 
-  await init_discord();
-  if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
-    globalThis.stkViewport.markDirty();
-  }
-
-  // Re-sync platform (discordSdk.platform is now authoritative) and locale.
-  sync_saved_control_prefs();
-  update_locale_from_environment();
-
-  try {
-    let auth = globalThis.discordAuth;
-    if (telemetry && auth && auth.user && auth.user.id) {
-      telemetry.enrich({discord_user_id: String(auth.user.id)});
-    }
-    log_lifecycle("discord_init_done", {
-      authenticated: Boolean(auth && auth.user),
-      locale: i18n.locale,
-      hardware_acceleration:
-        typeof globalThis.discordHardwareAccelerationEnabled === "boolean"
-          ? globalThis.discordHardwareAccelerationEnabled
-          : null,
-    });
-  }
-  catch {}
-
-  let discord_username = get_discord_username(globalThis.discordAuth);
-  if (discord_username) {
-    let profile = provision_discord_profile({
-      fs: FS,
-      discord_auth: globalThis.discordAuth,
-      env: typeof ENV !== "undefined" ? ENV : undefined,
-    });
-    log_lifecycle("discord_profile_provisioned", {
-      applied: profile.applied,
-      idbfs_skipped: true,
-    });
-  }
-  if (config.ws_enabled) {
-    set_websocket_url(config.ws_proxy);
-  }
+async function run_early_discord_boot() {
+  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
 
   globalThis.stkDiscordPresence = create_discord_presence({
     get_discord_sdk: () => globalThis.discordSdk || null,
@@ -1778,7 +1790,59 @@ async function main() {
       }
     },
   });
-  let manifest_promise = globalThis.stkDiscordPresence.loadManifest();
+  // Fetch presence manifest & data version in parallel with config + Discord auth.
+  manifest_promise = globalThis.stkDiscordPresence.loadManifest();
+  let version_promise = get_data_version().catch(() => data_version);
+
+  try {
+    await load_config();
+    log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled)});
+  }
+  catch (err) {
+    console.error("Failed to load /config.json:", err);
+  }
+
+  version_promise.then((version) => {
+    try {
+      if (telemetry) {
+        telemetry.enrich({
+          build_version: String(version),
+          quality: selected_quality,
+        });
+      }
+    }
+    catch {}
+  });
+
+  await init_discord();
+  discord_context_resolved = true;
+
+  if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
+    globalThis.stkViewport.markDirty();
+  }
+
+  // Re-sync authoritative Discord platform & user locale immediately.
+  sync_saved_control_prefs();
+  update_locale_from_environment();
+
+  try {
+    let auth = globalThis.discordAuth;
+    if (telemetry && auth && auth.user && auth.user.id) {
+      telemetry.enrich({discord_user_id: String(auth.user.id)});
+    }
+    log_lifecycle("discord_init_done", {
+      authenticated: Boolean(auth && auth.user),
+      locale: i18n.locale,
+      early_boot: true,
+      wasm_ready: wasm_runtime_ready,
+      hardware_acceleration:
+        typeof globalThis.discordHardwareAccelerationEnabled === "boolean"
+          ? globalThis.discordHardwareAccelerationEnabled
+          : null,
+    });
+  }
+  catch {}
+
   globalThis.stkDiscordPresence.update({phase: "loading"}, {force: true});
 
   globalThis.stkDiscordInvite = {
@@ -1804,6 +1868,87 @@ async function main() {
     get_heap_u8: () => (typeof HEAPU8 !== "undefined" ? HEAPU8 : (Module && Module.HEAPU8)),
     logger: console,
   });
+
+  let pending_tt = globalThis.stkPendingTimeTrial || null;
+  let can_auto_join_lobby = Boolean(
+    !pending_tt &&
+    globalThis.stkLanBridge &&
+    typeof globalThis.stkLanBridge.isAvailable === "function" &&
+    globalThis.stkLanBridge.isAvailable()
+  );
+
+  if (pending_tt) {
+    launch_context = {connect_to_lobby: false, time_trial: pending_tt};
+    render_context_pill();
+    if (!wasm_runtime_ready && !is_paused_for_quality) {
+      set_loading_state({text: get_early_loading_label(), indeterminate: true});
+    }
+    if (manifest_promise && typeof manifest_promise.then === "function") {
+      manifest_promise.then((manifest) => apply_track_backdrop(pending_tt, manifest)).catch(() => {});
+    }
+    if (!has_seen_tutorial()) {
+      open_tutorial(0);
+    }
+  }
+  else if (can_auto_join_lobby) {
+    launch_context = {connect_to_lobby: true, time_trial: null};
+    render_context_pill();
+    if (!wasm_runtime_ready && !is_paused_for_quality) {
+      set_loading_state({text: get_early_loading_label(), indeterminate: true});
+    }
+    preview_lobby_participants_early();
+    // Start warming the Activity game server while WASM is still compiling.
+    start_preconnect_if_needed();
+    if (!has_seen_tutorial()) {
+      open_tutorial(0);
+    }
+  }
+  else {
+    discord_unavailable = true;
+    render_context_pill();
+    render_quality_chip();
+    update_progress_ui();
+    show_error_banner(i18n.t("discordUnavailableBody"), {can_retry: false});
+    log_lifecycle("discord_unavailable", {
+      has_frame_id: new URLSearchParams(window.location.search).has("frame_id"),
+      has_auth: Boolean(globalThis.discordAuth && globalThis.discordAuth.user),
+      has_token: Boolean(globalThis.discordAccessToken),
+      has_instance_id: Boolean(globalThis.discordSdk && globalThis.discordSdk.instanceId),
+    });
+  }
+
+  if (telemetry) telemetry.flush();
+}
+
+// ============================================================
+// Emscripten Runtime Bootstrap (main)
+// ============================================================
+async function main() {
+  globalThis.ready = true;
+  wasm_runtime_ready = true;
+  init_telemetry_collector();
+  log_lifecycle("runtime_ready");
+
+  if (!early_boot_promise) {
+    early_boot_promise = run_early_discord_boot();
+  }
+  await early_boot_promise;
+
+  let discord_username = get_discord_username(globalThis.discordAuth);
+  if (discord_username) {
+    let profile = provision_discord_profile({
+      fs: FS,
+      discord_auth: globalThis.discordAuth,
+      env: typeof ENV !== "undefined" ? ENV : undefined,
+    });
+    log_lifecycle("discord_profile_provisioned", {
+      applied: profile.applied,
+      idbfs_skipped: true,
+    });
+  }
+  if (config.ws_enabled) {
+    set_websocket_url(config.ws_proxy);
+  }
 
   function call_reconnect_cpp_str(fn_name, req_id, arg1, text) {
     try {
@@ -1898,52 +2043,9 @@ async function main() {
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
   });
 
-  let pending_tt = globalThis.stkTimeTrials.getPendingChallenge();
-  let can_auto_join_lobby = Boolean(
-    !pending_tt &&
-    globalThis.stkLanBridge &&
-    typeof globalThis.stkLanBridge.isAvailable === "function" &&
-    globalThis.stkLanBridge.isAvailable()
-  );
-
-  if (pending_tt) {
-    launch_context = {connect_to_lobby: false, time_trial: pending_tt};
-    render_context_pill();
-    // Apply track-specific blurred background once presence manifest resolves.
-    if (manifest_promise && typeof manifest_promise.then === "function") {
-      manifest_promise.then((manifest) => apply_track_backdrop(pending_tt, manifest)).catch(() => {});
-    }
-    if (!has_seen_tutorial()) {
-      open_tutorial(0);
-    }
-    if (!is_paused_for_quality) {
-      prepare_game();
-    }
+  if (launch_context && !discord_unavailable && !is_paused_for_quality) {
+    prepare_game();
   }
-  else if (can_auto_join_lobby) {
-    launch_context = {connect_to_lobby: true, time_trial: null};
-    render_context_pill();
-    if (!has_seen_tutorial()) {
-      open_tutorial(0);
-    }
-    if (!is_paused_for_quality) {
-      prepare_game();
-    }
-  }
-  else {
-    discord_unavailable = true;
-    render_quality_chip();
-    update_progress_ui();
-    show_error_banner(i18n.t("discordUnavailableBody"), {can_retry: false});
-    log_lifecycle("discord_unavailable", {
-      has_frame_id: new URLSearchParams(window.location.search).has("frame_id"),
-      has_auth: Boolean(globalThis.discordAuth && globalThis.discordAuth.user),
-      has_token: Boolean(globalThis.discordAccessToken),
-      has_instance_id: Boolean(globalThis.discordSdk && globalThis.discordSdk.instanceId),
-    });
-  }
-
-  if (telemetry) telemetry.flush();
 }
 
 // ============================================================
@@ -2036,6 +2138,10 @@ render_all_ui();
 
 init_telemetry_collector();
 emit_environment_diagnostics();
+
+// Start Discord auth, presence manifest, track backdrop, and lobby server
+// preconnect immediately in parallel with supertuxkart.wasm download/compile.
+early_boot_promise = run_early_discord_boot();
 
 let runtime_ready_watchdog = setTimeout(() => {
   if (!globalThis.ready && telemetry) {
