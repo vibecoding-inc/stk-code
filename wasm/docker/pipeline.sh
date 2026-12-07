@@ -105,9 +105,9 @@ fi
 #    revision, so this only re-runs when the assets or the packing scripts change.
 if [ -n "${STK_ASSETS_DIR:-}" ]; then
     if [ -n "${SKIP_PACK_IF_PRESENT:-}" ] \
-        && [ -f "$GAME_DIR/data_low.tar.gz.manifest" ] \
-        && [ -f "$GAME_DIR/data_mid.tar.gz.manifest" ] \
-        && [ -f "$GAME_DIR/data_high.tar.gz.manifest" ] \
+        && [ -f "$GAME_DIR/data_low.json" ] \
+        && [ -f "$GAME_DIR/data_mid.json" ] \
+        && [ -f "$GAME_DIR/data_high.json" ] \
         && [ -f "$GAME_DIR/data_version.txt" ]; then
         echo "Packed asset bundles already present; skipping asset packing."
     else

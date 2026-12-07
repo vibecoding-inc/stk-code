@@ -6,50 +6,21 @@ set -x
 BASE_DIR="$(realpath "$(dirname "$0")")"
 SRC_DIR="$(dirname "$BASE_DIR")"
 WEB_DIR="$BASE_DIR/web"
+GAME_DIR="$WEB_DIR/game"
 ASSETS_DIR="$(realpath "$1")"
 ASSETS_SCRIPT="$SRC_DIR/android/generate_assets.sh"
-
-LOW_QUALITY_DIR="$WEB_DIR/game/data_low"
-MEDIUM_QUALITY_DIR="$WEB_DIR/game/data_mid"
-HIGH_QUALITY_DIR="$WEB_DIR/game/data_high"
+SPLIT_PACK="$BASE_DIR/split_pack_data.py"
 
 # The front-end (wasm/web/script.js) reads this token and wipes its cached
 # IndexedDB copy of the assets whenever it changes, so a redeploy of new bundles
 # is picked up automatically without anyone having to bump a constant by hand.
-VERSION_FILE="$WEB_DIR/game/data_version.txt"
-# Collects the per-bundle content hashes; the final version is their digest.
+VERSION_FILE="$GAME_DIR/data_version.txt"
+# Collects the per-bundle manifest hashes; the final version is their digest.
 VERSION_PARTS="$(mktemp)"
-trap 'rm -f "$VERSION_PARTS"' EXIT
-
-create_manifest() {
-  local path="$1"
-  local file_name="$(basename "$path")"
-  local data_dir="$(dirname "$path")"
-  local size="$(du -b "$path" | cut -f1)"
-  local chunks="$(find "$data_dir" -name "$file_name.*" | sort)"
-
-  echo "$size"
-  for chunk in $chunks; do
-    local chunk_name="$(basename "$chunk")"
-    local ending="$(echo "$chunk_name" | rev | cut -d'.' -f1 | rev)"
-    if [ "$ending" = "manifest" ]; then
-      continue
-    fi
-    echo "$chunk_name"
-  done
-}
-
-pack_dir() {
-  local source_dir="$1"
-  local out_path="$2"
-  tar -cf - -C "$source_dir" . | gzip -9 - > "$out_path"
-  # Record the bundle's content hash so data_version.txt changes iff the packed
-  # data changes (see VERSION_FILE below).
-  sha256sum "$out_path" | cut -d' ' -f1 >> "$VERSION_PARTS"
-  split -b 20m --numeric-suffixes "$out_path" "$out_path."
-  create_manifest "$out_path" > "$out_path.manifest"
-  rm "$out_path"
-}
+# Stage unpacked intermediate asset directories outside wasm/web/game so raw
+# uncompressed files never leak into Cloudflare Workers Static Assets deploys.
+STAGING_DIR="$(mktemp -d)"
+trap 'rm -rf "$VERSION_PARTS" "$STAGING_DIR"' EXIT
 
 # Advisory check for the class of bug that shows up as white / untextured item
 # boxes in the browser: a model (.spm/.b3d) that references a texture which is
@@ -113,26 +84,40 @@ validate_textures() {
   return 0
 }
 
-generate_dir() {
-  local data_dir="$1"
-  local output_path="$2"
-  local texture_size="$3"
-  ASSETS_PATHS="$ASSETS_DIR" OUTPUT_PATH="$data_dir" TEXTURE_SIZE="$texture_size" $ASSETS_SCRIPT
-  (cd $data_dir/data && ./optimize_data.sh)
-  validate_textures "$data_dir/data"
-  pack_dir "$data_dir/data" "$output_path"
-}
-
 if [ ! "$ASSETS_DIR" ]; then
   echo "assets not found"
   exit 1
 fi
 
-generate_dir "$LOW_QUALITY_DIR" "$WEB_DIR/game/data_low.tar.gz" 256
-generate_dir "$MEDIUM_QUALITY_DIR" "$WEB_DIR/game/data_mid.tar.gz" 512
-generate_dir "$HIGH_QUALITY_DIR" "$WEB_DIR/game/data_high.tar.gz" 1024
+# Skip internal-only tracks (overworld, cutscenes, tutorial) before image/audio
+# re-encoding; Discord Activity sessions never enter story mode or cutscenes.
+PLAYABLE_TRACKS="$(python3 "$SPLIT_PACK" list-playable-tracks "$ASSETS_DIR" || true)"
+if [ -z "$PLAYABLE_TRACKS" ]; then
+  PLAYABLE_TRACKS="all"
+fi
 
-# Derive the asset-cache version from the packed bundle hashes and publish it
+generate_dir() {
+  local quality="$1"
+  local texture_size="$2"
+  local data_dir="$STAGING_DIR/data_${quality}"
+  ASSETS_PATHS="$ASSETS_DIR" OUTPUT_PATH="$data_dir" TEXTURE_SIZE="$texture_size" \
+    TRACKS="$PLAYABLE_TRACKS" "$ASSETS_SCRIPT"
+  (cd "$data_dir/data" && ./optimize_data.sh)
+  validate_textures "$data_dir/data"
+  python3 "$SPLIT_PACK" pack \
+    --data-dir "$data_dir/data" \
+    --quality "$quality" \
+    --out-dir "$GAME_DIR" \
+    --version-parts "$VERSION_PARTS"
+  rm -rf "$data_dir"
+}
+
+mkdir -p "$GAME_DIR"
+generate_dir "low" 256
+generate_dir "mid" 512
+generate_dir "high" 1024
+
+# Derive the asset-cache version from the packed manifest hashes and publish it
 # next to them, so the browser refetches automatically on any change.
 sha256sum "$VERSION_PARTS" | cut -c1-16 > "$VERSION_FILE"
 echo "Wrote asset version $(cat "$VERSION_FILE") to $VERSION_FILE"

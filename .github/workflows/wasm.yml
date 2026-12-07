@@ -81,11 +81,17 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            wasm/web/game/data_low.tar.gz.*
-            wasm/web/game/data_mid.tar.gz.*
-            wasm/web/game/data_high.tar.gz.*
+            wasm/web/game/data_low_core.tar.gz.*
+            wasm/web/game/data_mid_core.tar.gz.*
+            wasm/web/game/data_high_core.tar.gz.*
+            wasm/web/game/data_low.json
+            wasm/web/game/data_mid.json
+            wasm/web/game/data_high.json
+            wasm/web/game/tracks_low
+            wasm/web/game/tracks_mid
+            wasm/web/game/tracks_high
             wasm/web/game/data_version.txt
-          key: wasm-assets-${{ steps.assets.outputs.rev }}-${{ hashFiles('wasm/pack_assets.sh', 'android/generate_assets.sh', 'data/optimize_data.sh', 'data/gui/icons/**', 'wasm/docker/Dockerfile') }}
+          key: wasm-assets-${{ steps.assets.outputs.rev }}-${{ hashFiles('wasm/pack_assets.sh', 'wasm/split_pack_data.py', 'android/generate_assets.sh', 'data/optimize_data.sh', 'data/gui/icons/**', 'wasm/docker/Dockerfile') }}
 
       # Only pull/build the Emscripten Docker image when either the WASM binary
       # or the packed assets missed cache. Pure web/worker changes skip Docker
