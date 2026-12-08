@@ -1283,6 +1283,63 @@
           gap: 6px;
         }
       }
+
+      /* Compact Picture-in-Picture (PIP) cover */
+      #pip_overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+        background: #0e0c10;
+      }
+
+      .pip-content {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        max-width: 100%;
+        text-align: center;
+      }
+
+      .pip-logo {
+        max-height: 44px;
+        max-width: 78%;
+        width: auto;
+        height: auto;
+        filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.7));
+      }
+
+      .pip-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 3px 10px;
+        border-radius: 6px;
+        border: 2px solid var(--stk-black);
+        background: rgba(16, 17, 24, 0.88);
+        color: var(--stk-gold);
+        font-family: var(--font-display);
+        font-size: 11px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        box-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
+        max-width: 92%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
     </style>
   </head>
 
@@ -1292,6 +1349,15 @@
     <div id="race_transition" aria-hidden="true" hidden>
       <div class="stk-backdrop" id="race_transition_backdrop"></div>
       <div class="stk-backdrop-scrim"></div>
+    </div>
+
+    <div id="pip_overlay" aria-live="polite" hidden>
+      <div class="stk-backdrop" id="pip_backdrop"></div>
+      <div class="stk-backdrop-scrim"></div>
+      <div class="pip-content">
+        <img class="pip-logo" src="/ui/logo.png" alt="SuperTuxKart">
+        <span class="pip-badge" id="pip_status_text">Paused</span>
+      </div>
     </div>
 
     <div id="info_container">

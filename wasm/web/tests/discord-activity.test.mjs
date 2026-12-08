@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  LAYOUT_MODE,
+  classify_discord_auth_error,
+  create_pip_controller,
   init_discord_activity,
   detect_mobile_touch,
   can_open_invite_dialog,
@@ -463,4 +466,206 @@ test("init_discord_activity forwards resume_challenge_id and records time_trial_
   });
   assert.equal(global_scope.stkPendingTimeTrial.challenge_id, "ch_popout_9");
   assert.equal(global_scope.stkTimeTrialResumeSource, "client_fallback");
+});
+
+test("classify_discord_auth_error distinguishes OAuth declines from other failures", () => {
+  let declined_by_code = classify_discord_auth_error({code: 5000, message: "OAuth2 error"}, "authorize");
+  assert.equal(declined_by_code.reason, "oauth_declined");
+  assert.equal(declined_by_code.retryable, true);
+  assert.equal(declined_by_code.code, 5000);
+
+  let declined_by_msg = classify_discord_auth_error(new Error("access_denied: user canceled"), "authorize");
+  assert.equal(declined_by_msg.reason, "oauth_declined");
+  assert.equal(declined_by_msg.retryable, true);
+
+  let generic_auth = classify_discord_auth_error(new Error("network timeout"), "authorize");
+  assert.equal(generic_auth.reason, "authorize_failed");
+  assert.equal(generic_auth.retryable, true);
+
+  let token_err = classify_discord_auth_error(Object.assign(new Error("Bad gateway"), {code: 502}), "token");
+  assert.equal(token_err.reason, "token_failed");
+  assert.equal(token_err.code, 502);
+  assert.equal(token_err.retryable, true);
+});
+
+test("init_discord_activity records oauth_declined status and reuses ready SDK on retry", {concurrency: false}, async () => {
+  let create_count = 0;
+  let ready_count = 0;
+  let authorize_calls = 0;
+  let sdk_ready_callbacks = 0;
+  let error_statuses = [];
+  let global_scope = {};
+  let logger = {log() {}, warn() {}};
+
+  let fake_sdk = {
+    instanceId: "inst_retry_1",
+    ready: async () => {
+      ready_count++;
+    },
+    commands: {
+      authorize: async () => {
+        authorize_calls++;
+        if (authorize_calls === 1) {
+          let err = new Error("User canceled authorization");
+          err.code = 5000;
+          throw err;
+        }
+        return {code: "retry-code"};
+      },
+      authenticate: async ({access_token}) => ({
+        user: {id: "99", username: "retrier"},
+        access_token,
+      }),
+    },
+  };
+
+  let common_args = {
+    config: {discord_client_id: "client-id"},
+    search: "?frame_id=retry-frame",
+    create_discord_sdk() {
+      create_count++;
+      return fake_sdk;
+    },
+    fetch_impl: async () => Response.json({access_token: "tok-retry"}),
+    logger,
+    global_scope,
+    on_sdk_ready: () => {
+      sdk_ready_callbacks++;
+    },
+    on_error: (status) => {
+      error_statuses.push(status);
+    },
+  };
+
+  // First attempt: user declines OAuth
+  let first = await init_discord_activity(common_args);
+  assert.equal(first, undefined);
+  assert.equal(create_count, 1);
+  assert.equal(ready_count, 1);
+  assert.equal(sdk_ready_callbacks, 1);
+  assert.equal(global_scope.discordAuthStatus.ok, false);
+  assert.equal(global_scope.discordAuthStatus.reason, "oauth_declined");
+  assert.equal(global_scope.discordAuthStatus.retryable, true);
+  assert.equal(error_statuses.length, 1);
+  assert.equal(error_statuses[0].reason, "oauth_declined");
+
+  // Second attempt: user retries -> reuses existing ready SDK without calling ready() again
+  let second = await init_discord_activity(common_args);
+  assert.equal(create_count, 1);
+  assert.equal(ready_count, 1);
+  assert.equal(authorize_calls, 2);
+  assert.equal(second.user.username, "retrier");
+  assert.equal(global_scope.discordAuthStatus.ok, true);
+  assert.equal(global_scope.discordAuthStatus.reason, "authenticated");
+});
+
+test("create_pip_controller tracks ACTIVITY_LAYOUT_MODE_UPDATE and visibilitychange", async () => {
+  let sdk_handlers = new Map();
+  let unsubscribed = [];
+  let fake_sdk = {
+    subscribe: async (event, fn) => {
+      sdk_handlers.set(event, fn);
+    },
+    unsubscribe: (event, fn) => {
+      unsubscribed.push(event);
+      if (sdk_handlers.get(event) === fn) sdk_handlers.delete(event);
+    },
+  };
+
+  let doc_listeners = new Map();
+  let fake_doc = {
+    hidden: false,
+    addEventListener(ev, fn) {
+      doc_listeners.set(ev, fn);
+    },
+    removeEventListener(ev, fn) {
+      if (doc_listeners.get(ev) === fn) doc_listeners.delete(ev);
+    },
+  };
+
+  let states = [];
+  let lifecycle_events = [];
+  let ctrl = create_pip_controller({
+    get_discord_sdk: () => fake_sdk,
+    document_obj: fake_doc,
+    on_state_change: (state) => states.push(state),
+    on_lifecycle: (ev, details) => lifecycle_events.push({ev, details}),
+    logger: {warn() {}},
+  });
+
+  assert.equal(await ctrl.attach(), true);
+  assert.equal(await ctrl.attach(), false); // idempotent for same SDK
+  assert.equal(sdk_handlers.has("ACTIVITY_LAYOUT_MODE_UPDATE"), true);
+
+  // Enter PIP -> in_pip and should_pause both true
+  sdk_handlers.get("ACTIVITY_LAYOUT_MODE_UPDATE")({layout_mode: LAYOUT_MODE.PIP});
+  assert.deepEqual(states.at(-1), {
+    layout_mode: LAYOUT_MODE.PIP,
+    in_pip: true,
+    document_hidden: false,
+    should_pause: true,
+  });
+
+  // Switch to GRID -> not PIP, should_pause becomes false
+  sdk_handlers.get("ACTIVITY_LAYOUT_MODE_UPDATE")({layout_mode: LAYOUT_MODE.GRID});
+  assert.deepEqual(states.at(-1), {
+    layout_mode: LAYOUT_MODE.GRID,
+    in_pip: false,
+    document_hidden: false,
+    should_pause: false,
+  });
+
+  // Return to FOCUSED
+  sdk_handlers.get("ACTIVITY_LAYOUT_MODE_UPDATE")({layout_mode: LAYOUT_MODE.FOCUSED});
+  assert.equal(states.at(-1).should_pause, false);
+
+  // Hide document -> should_pause becomes true, in_pip stays false
+  fake_doc.hidden = true;
+  doc_listeners.get("visibilitychange")();
+  assert.deepEqual(states.at(-1), {
+    layout_mode: LAYOUT_MODE.FOCUSED,
+    in_pip: false,
+    document_hidden: true,
+    should_pause: true,
+  });
+
+  // Enter PIP while hidden, then make document visible -> still paused because in_pip is true
+  sdk_handlers.get("ACTIVITY_LAYOUT_MODE_UPDATE")({layout_mode: LAYOUT_MODE.PIP});
+  fake_doc.hidden = false;
+  doc_listeners.get("visibilitychange")();
+  assert.deepEqual(states.at(-1), {
+    layout_mode: LAYOUT_MODE.PIP,
+    in_pip: true,
+    document_hidden: false,
+    should_pause: true,
+  });
+
+  // Exit PIP -> unpaused
+  sdk_handlers.get("ACTIVITY_LAYOUT_MODE_UPDATE")({layout_mode: LAYOUT_MODE.FOCUSED});
+  assert.equal(states.at(-1).should_pause, false);
+  assert.ok(lifecycle_events.some((e) => e.ev === "layout_mode_changed"));
+
+  ctrl.dispose();
+  assert.deepEqual(unsubscribed, ["ACTIVITY_LAYOUT_MODE_UPDATE"]);
+  assert.equal(doc_listeners.size, 0);
+});
+
+test("create_pip_controller logs subscription failures cleanly", async () => {
+  let warnings = [];
+  let lifecycle = [];
+  let ctrl = create_pip_controller({
+    get_discord_sdk: () => ({
+      subscribe: async () => {
+        throw new Error("RPC unsupported");
+      },
+    }),
+    document_obj: null,
+    logger: {warn: (...args) => warnings.push(args.join(" "))},
+    on_lifecycle: (ev, details) => lifecycle.push({ev, details}),
+  });
+
+  assert.equal(await ctrl.attach(), false);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /ACTIVITY_LAYOUT_MODE_UPDATE/);
+  assert.equal(lifecycle[0].ev, "layout_mode_subscribe_failed");
 });

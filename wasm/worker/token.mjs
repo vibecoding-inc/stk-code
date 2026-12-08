@@ -184,7 +184,8 @@ export async function handleLaunchPreview({request, env, fetch_impl = fetch, now
     let {challenge_id: _omit, ...preview} = formatted;
     return json_response({pending_time_trial: preview});
   }
-  catch {
+  catch (err) {
+    console.warn("Launch preview failed (fail-open):", err && err.message ? err.message : err);
     return json_response({pending_time_trial: null});
   }
 }
@@ -286,7 +287,13 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
                     guild_avatar: member && member.avatar ? String(member.avatar) : null,
                   };
                 })
-                .catch(() => null)
+                .catch((err) => {
+                  console.warn(
+                    "Guild member lookup failed (fail-open):",
+                    err && err.message ? err.message : err
+                  );
+                  return null;
+                })
             : Promise.resolve(null);
 
           let jwt_promise = sign_jwt(
@@ -395,7 +402,12 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
                 guild_avatar: guild_member ? guild_member.guild_avatar : null,
                 update_guild_profile: Boolean(guild_member),
               }, now);
-            })().catch(() => {});
+            })().catch((err) => {
+              console.warn(
+                "Profile DB upsert failed (fail-open):",
+                err && err.message ? err.message : err
+              );
+            });
 
             if (consume_promise) {
               await consume_promise;
@@ -408,6 +420,12 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
             }
           }
         }
+      }
+      else {
+        console.warn("Time Trial session verification skipped: Discord API status", {
+          user_status: user_resp.status,
+          instance_status: inst_resp.status,
+        });
       }
     }
     catch (err) {

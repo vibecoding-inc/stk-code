@@ -47,7 +47,10 @@
 #include "network/server.hpp"
 #include "network/stk_host.hpp"
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include "karts/abstract_kart.hpp"
+#include "karts/controller/controller.hpp"
 #include "network/stk_peer.hpp"
+#include "states_screens/dialogs/race_paused_dialog.hpp"
 #include <emscripten.h>
 #endif
 #include "online/request_manager.hpp"
@@ -203,6 +206,120 @@ extern "C" void reset_network_body()
     if (World::getWorld() && RewindManager::exists())
         RewindManager::get()->resetSmoothNetworkBody();
 }  // reset_network_body
+
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+namespace
+{
+    bool g_wasm_pip_active = false;
+    bool g_wasm_pip_paused_audio = false;
+}
+
+//-----------------------------------------------------------------------------
+/** Handles Discord Activity Picture-in-Picture (PIP) / hidden state changes
+ *  from JS. Keeps the Emscripten main loop running so multiplayer ENet/WS
+ *  connections stay alive while guaranteeing audio silence and pausing offline
+ *  races via the normal RacePausedDialog.
+ *
+ *  Return codes for JS telemetry:
+ *    0 = no-op (state unchanged or engine not initialized)
+ *    1 = entered PIP (paused audio directly; menus or live multiplayer)
+ *    2 = entered PIP (opened normal RacePausedDialog for offline race)
+ *    3 = exited PIP (resumed audio directly)
+ *    4 = exited PIP (left RacePausedDialog open for player to resume)
+ */
+extern "C" EMSCRIPTEN_KEEPALIVE int stk_set_pip_mode(int in_pip)
+{
+    if (!main_loop)
+        return 0;
+
+    bool entering = (in_pip != 0);
+    if (entering == g_wasm_pip_active)
+        return 0;
+
+    g_wasm_pip_active = entering;
+
+    if (entering)
+    {
+        // Guarantee immediate silence even across menu/track transitions while in PIP.
+        if (SFXManager::get())
+            SFXManager::get()->setListenerGain(0.0f);
+
+        World* world = World::getWorld();
+        GUIEngine::AbstractStateManager* sm = GUIEngine::getStateManager();
+        bool in_game = sm && sm->getGameState() == GUIEngine::GAME;
+        bool dialog_open = GUIEngine::ModalDialog::isADialogActive();
+        bool is_race_paused_dialog = dialog_open &&
+            dynamic_cast<RacePausedDialog*>(GUIEngine::ModalDialog::getCurrent()) != NULL;
+        bool is_networking = NetworkConfig::get() && NetworkConfig::get()->isNetworking();
+        bool can_pause_race = in_game && !dialog_open && world != NULL &&
+            world->getPhase() != WorldStatus::RESULT_DISPLAY_PHASE &&
+            world->getPhase() != WorldStatus::IN_GAME_MENU_PHASE &&
+            !ProfileWorld::isProfileMode();
+
+        if (can_pause_race && !is_networking)
+        {
+            // Offline race (Time Trial / Daily / Watch Best): trigger the normal
+            // pause dialog, which freezes timers/physics and pauses music + SFX.
+            world->escapePressed();
+            g_wasm_pip_paused_audio = false;
+            return 2;
+        }
+
+        if (can_pause_race && is_networking)
+        {
+            // Live multiplayer race: release any held kart actions so the kart
+            // does not stay stuck accelerating/turning while minimized.
+            for (unsigned int i = 0; i < world->getNumKarts(); i++)
+            {
+                AbstractKart* kart = world->getKart(i);
+                if (!kart || kart->isEliminated() ||
+                    !kart->getController() ||
+                    !kart->getController()->isLocalPlayerController())
+                    continue;
+                for (unsigned int j = 0; j < PA_PAUSE_RACE; j++)
+                {
+                    kart->getController()->action((PlayerAction)j, 0);
+                }
+            }
+        }
+
+        if (!is_race_paused_dialog)
+        {
+            if (music_manager)
+                music_manager->pauseMusic();
+            if (SFXManager::get())
+                SFXManager::get()->pauseAll();
+            g_wasm_pip_paused_audio = true;
+        }
+        else
+        {
+            g_wasm_pip_paused_audio = false;
+        }
+        return 1;
+    }
+
+    // Leaving PIP -> restore listener gain.
+    if (SFXManager::get())
+        SFXManager::get()->setListenerGain(1.0f);
+
+    if (g_wasm_pip_paused_audio)
+    {
+        g_wasm_pip_paused_audio = false;
+        bool is_race_paused_dialog = GUIEngine::ModalDialog::isADialogActive() &&
+            dynamic_cast<RacePausedDialog*>(GUIEngine::ModalDialog::getCurrent()) != NULL;
+        if (!is_race_paused_dialog)
+        {
+            if (music_manager && UserConfigParams::m_music)
+                music_manager->resumeMusic();
+            if (SFXManager::get())
+                SFXManager::get()->resumeAll();
+        }
+        return 3;
+    }
+
+    return 4;
+}  // stk_set_pip_mode
+#endif
 
 //-----------------------------------------------------------------------------
 /** Returns the current dt, which guarantees a limited frame rate. If dt is

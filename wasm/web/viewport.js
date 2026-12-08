@@ -61,6 +61,7 @@ export function create_viewport_tracker({
   let scope = global_scope || {};
   let probe_el = null;
   let dirty = false;
+  let suspended = false;
   let last_key = "";
 
   function read_raw_insets() {
@@ -118,7 +119,7 @@ export function create_viewport_tracker({
   }
 
   function consumeIfDirty(out_i32, offset_i32) {
-    if (!dirty) return 0;
+    if (suspended || !dirty) return 0;
     dirty = false;
     let prev = last_key;
     let m = getMetrics();
@@ -136,6 +137,15 @@ export function create_viewport_tracker({
 
   function markDirty() {
     dirty = true;
+  }
+
+  function setSuspended(flag) {
+    let next = Boolean(flag);
+    if (suspended === next) return;
+    suspended = next;
+    if (!suspended) {
+      dirty = true;
+    }
   }
 
   let on_resize = () => {
@@ -174,6 +184,7 @@ export function create_viewport_tracker({
     writeMetrics,
     consumeIfDirty,
     markDirty,
+    setSuspended,
     dispose,
   };
 }

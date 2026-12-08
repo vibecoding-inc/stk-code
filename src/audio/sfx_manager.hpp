@@ -288,6 +288,7 @@ public:
 
     void                     positionListener(const Vec3 &position,
                                               const Vec3 &front, const Vec3 &up);
+    void                     setListenerGain(float gain);
     SFXBase*                 quickSound(const std::string &soundName);
 
     /** Called when sound was muted/unmuted */

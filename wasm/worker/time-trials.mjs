@@ -669,7 +669,11 @@ async function refresh_challenge_embeds({
         fetch_impl,
       });
     }
-    catch {
+    catch (err) {
+      console.warn(
+        `Challenge webhook embed refresh failed for ${challenge.challenge_id}:`,
+        err && err.message ? err.message : err
+      );
       updated = false;
     }
   }
@@ -683,7 +687,11 @@ async function refresh_challenge_embeds({
         fetch_impl,
       });
     }
-    catch {
+    catch (err) {
+      console.warn(
+        `Challenge bot embed refresh failed for ${challenge.challenge_id}:`,
+        err && err.message ? err.message : err
+      );
       updated = false;
     }
   }
@@ -755,8 +763,11 @@ async function refresh_challenge_embeds({
       }
     }
   }
-  catch {
-    // Best-effort secondary embed refresh
+  catch (err) {
+    console.warn(
+      `Secondary challenge embed refresh failed for ${challenge.challenge_id}:`,
+      err && err.message ? err.message : err
+    );
   }
 }
 
@@ -791,8 +802,11 @@ async function announce_new_first_place({
         return;
       }
     }
-    catch {
-      // Fail-open if table not present yet
+    catch (err) {
+      console.warn(
+        `Daily announce_first lookup failed for guild ${challenge.scope_id} (fail-open):`,
+        err && err.message ? err.message : err
+      );
     }
   }
 
@@ -840,7 +854,11 @@ async function announce_new_first_place({
           .run();
       }
     }
-    catch {
+    catch (err) {
+      console.warn(
+        `New #1 webhook announcement failed for ${challenge.challenge_id}:`,
+        err && err.message ? err.message : err
+      );
       sent = false;
     }
   }
@@ -854,8 +872,11 @@ async function announce_new_first_place({
         fetch_impl,
       });
     }
-    catch {
-      // Fail-open if bot is not installed in this guild
+    catch (err) {
+      console.warn(
+        `New #1 bot announcement failed for ${challenge.challenge_id} (fail-open):`,
+        err && err.message ? err.message : err
+      );
     }
   }
 }
@@ -1239,7 +1260,9 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch, now_ms = 
 
   const schedule_delete = async (r2_key) => {
     if (!r2_key) return;
-    let cleanup = env.REPLAYS.delete(r2_key).catch(() => {});
+    let cleanup = env.REPLAYS.delete(r2_key).catch((err) => {
+      console.warn(`Failed to delete orphaned replay ${r2_key}:`, err && err.message ? err.message : err);
+    });
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(cleanup);
     }

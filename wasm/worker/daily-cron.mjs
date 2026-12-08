@@ -96,7 +96,13 @@ export async function handleDailyCron({
           challenge: yesterday_challenge,
           leaderboard: yesterday_lb,
           public_origin: origin,
-        }).catch(() => null);
+        }).catch((err) => {
+          console.warn(
+            `Daily cron yesterday podium render failed for guild ${scope_id}:`,
+            err && err.message ? err.message : err
+          );
+          return null;
+        });
       }
 
       // 2. Best-effort lock yesterday's active Daily embed (disable Play Daily button).
@@ -191,7 +197,13 @@ export async function handleDailyCron({
               challenge: today_challenge,
               leaderboard: today_lb,
               public_origin: origin,
-            }).catch(() => null)
+            }).catch((err) => {
+              console.warn(
+                `Daily cron today podium render failed for guild ${scope_id}:`,
+                err && err.message ? err.message : err
+              );
+              return null;
+            })
           : null;
 
       let ping_role_id = sub.ping_role_id ? String(sub.ping_role_id) : null;

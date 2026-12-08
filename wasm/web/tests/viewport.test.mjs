@@ -85,5 +85,21 @@ test("create_viewport_tracker detects resize events and writes CSS metrics into 
 
   // Consumed -> returns 0 again.
   assert.equal(tracker.consumeIfDirty(buf, 0), 0);
+
+  // While suspended (e.g. PIP mode), resizes are held back until resumed.
+  tracker.setSuspended(true);
+  scope.innerWidth = 240;
+  scope.innerHeight = 135;
+  listeners.resize();
+  assert.equal(tracker.consumeIfDirty(buf, 0), 0);
+
+  // Resuming from PIP marks dirty so Irrlicht picks up the focused viewport.
+  scope.innerWidth = 1440;
+  scope.innerHeight = 900;
+  tracker.setSuspended(false);
+  assert.equal(tracker.consumeIfDirty(buf, 0), 1);
+  assert.equal(buf[0], 1440);
+  assert.equal(buf[1], 900);
+
   tracker.dispose();
 });

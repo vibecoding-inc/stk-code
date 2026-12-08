@@ -10,6 +10,7 @@ import {
 } from "/asset-loader.js";
 import {
   init_discord_activity,
+  create_pip_controller,
   detect_mobile_touch,
   can_open_invite_dialog,
   open_discord_invite_dialog,
@@ -78,6 +79,9 @@ let info_container = document.getElementById("info_container");
 let stk_backdrop = document.getElementById("stk_backdrop");
 let race_transition = document.getElementById("race_transition");
 let race_transition_backdrop = document.getElementById("race_transition_backdrop");
+let pip_overlay = document.getElementById("pip_overlay");
+let pip_backdrop = document.getElementById("pip_backdrop");
+let pip_status_text = document.getElementById("pip_status_text");
 let context_pill = document.getElementById("context_pill");
 let context_tag = document.getElementById("context_tag");
 let context_avatars = document.getElementById("context_avatars");
@@ -167,10 +171,14 @@ let is_paused_for_quality = false;
 let is_ready_to_launch = false;
 let game_launched = false;
 let discord_unavailable = false;
+let discord_auth_retrying = false;
 let discord_context_resolved = false;
 let wasm_runtime_ready = false;
 let early_boot_promise = null;
 let manifest_promise = null;
+let retry_action = null;
+let emscripten_script_el = null;
+let pip_controller = null;
 
 let tutorial_open = false;
 let tutorial_step = 0;
@@ -566,20 +574,58 @@ function set_loading_state({text, percent = null, indeterminate = false, paused 
   update_progress_ui();
 }
 
-function show_error_banner(message, {can_retry = false} = {}) {
+function show_error_banner(message, {can_retry = false, retry_label = null, on_retry = null} = {}) {
   if (!error_block || !error_text) return;
   error_text.textContent = message;
   error_block.hidden = false;
+  retry_action = can_retry ? (typeof on_retry === "function" ? on_retry : null) : null;
   if (retry_button) {
     retry_button.hidden = !can_retry;
   }
   if (retry_button_text) {
-    retry_button_text.textContent = i18n.t("retry");
+    retry_button_text.textContent = retry_label || i18n.t("retry");
   }
 }
 
 function hide_error_banner() {
+  retry_action = null;
   if (error_block) error_block.hidden = true;
+}
+
+function render_pip_overlay() {
+  if (!pip_overlay) return;
+  let state = pip_controller ? pip_controller.getState() : {in_pip: false};
+  if (pip_status_text) {
+    pip_status_text.textContent = game_launched ? i18n.t("pipPaused") : i18n.t("pipLoading");
+  }
+  pip_overlay.hidden = !state.in_pip;
+}
+
+function apply_cpp_pip_mode(should_pause) {
+  if (!game_launched) return;
+  try {
+    let fn = typeof Module !== "undefined" && Module && Module._stk_set_pip_mode;
+    if (typeof fn !== "function") return;
+    let result = fn(should_pause ? 1 : 0);
+    if (result !== 0) {
+      log_lifecycle("pip_cpp_applied", {should_pause: Boolean(should_pause), result});
+    }
+  }
+  catch (err) {
+    console.warn("Failed to apply C++ PIP mode:", err);
+    log_lifecycle("pip_cpp_failed", {
+      should_pause: Boolean(should_pause),
+      message: err && err.message ? err.message : String(err),
+    });
+  }
+}
+
+function handle_pip_state_change(state) {
+  render_pip_overlay();
+  if (globalThis.stkViewport && typeof globalThis.stkViewport.setSuspended === "function") {
+    globalThis.stkViewport.setSuspended(Boolean(state && state.in_pip));
+  }
+  apply_cpp_pip_mode(Boolean(state && state.should_pause));
 }
 
 function render_quality_modal() {
@@ -715,6 +761,7 @@ function render_all_ui() {
   update_progress_ui();
   render_quality_modal();
   render_tutorial_modal();
+  render_pip_overlay();
 }
 
 function update_locale_from_environment() {
@@ -741,6 +788,9 @@ function apply_track_backdrop(pending_tt, manifest) {
     stk_backdrop.style.backgroundImage = css_bg;
     if (race_transition_backdrop) {
       race_transition_backdrop.style.backgroundImage = css_bg;
+    }
+    if (pip_backdrop) {
+      pip_backdrop.style.backgroundImage = css_bg;
     }
   };
   probe.src = url;
@@ -1087,7 +1137,8 @@ function prefetch_asset_manifest(quality) {
   }).then((manifest) => {
     slot.value = manifest;
     return manifest;
-  }).catch(() => {
+  }).catch((err) => {
+    console.warn(`Asset manifest prefetch failed for ${quality}:`, err);
     if (asset_manifest_cache[quality] === slot) {
       delete asset_manifest_cache[quality];
     }
@@ -1146,7 +1197,8 @@ async function refresh_cached_qualities() {
       })
     );
   }
-  catch {
+  catch (err) {
+    console.warn("Failed to refresh cached qualities:", err);
     cached_qualities = {low: false, mid: false, high: false};
   }
 }
@@ -1160,8 +1212,13 @@ async function get_data_version() {
           let version = (await response.text()).trim();
           if (version) return version;
         }
+        else {
+          console.warn(`Failed to fetch /game/data_version.txt (${response.status}); using fallback version ${data_version}.`);
+        }
       }
-      catch {}
+      catch (err) {
+        console.warn(`Failed to fetch /game/data_version.txt; using fallback version ${data_version}:`, err);
+      }
       return data_version;
     })();
   }
@@ -1202,6 +1259,11 @@ async function apply_po_overlay(url, version_url, fs_path, signal) {
   }
   catch (err) {
     if (is_abort_error(err)) throw err;
+    console.warn(`PO overlay version fetch failed for ${version_url}:`, err);
+    log_lifecycle("po_overlay_failed", {
+      stage: "version",
+      message: err && err.message ? err.message : String(err),
+    });
     return;
   }
 
@@ -1231,7 +1293,9 @@ async function apply_po_overlay(url, version_url, fs_path, signal) {
         await write_db(url, compressed);
         await write_db("/po_version", po_version);
       }
-      catch {}
+      catch (err) {
+        console.warn("PO overlay IndexedDB cache write failed:", err);
+      }
     }
   }
 
@@ -1425,6 +1489,23 @@ async function init_discord(on_token_result = null) {
     logger: console,
     global_scope: globalThis,
     on_token_result,
+    on_sdk_ready: () => {
+      if (pip_controller) {
+        pip_controller.attach().catch((err) => {
+          console.warn("PIP controller attach failed:", err);
+        });
+      }
+    },
+    on_error: (status) => {
+      log_lifecycle("discord_auth_failed", {
+        reason: status && status.reason ? status.reason : "unknown",
+        stage: status && status.stage ? status.stage : "unknown",
+        code: status && status.code !== undefined ? status.code : null,
+        retryable: Boolean(status && status.retryable),
+        message: status && status.message ? status.message : null,
+      });
+      if (telemetry) telemetry.flush();
+    },
     resume_challenge_id: popout_resume_hint ? popout_resume_hint.challenge_id : null,
   });
 }
@@ -1630,6 +1711,10 @@ async function launch_wasm() {
       globalThis.stkPerfMonitor.start();
     }
     run(launch_args);
+    render_pip_overlay();
+    if (pip_controller && pip_controller.getState().should_pause) {
+      apply_cpp_pip_mode(true);
+    }
     if (info_container) {
       info_container.classList.add("is-fading");
       setTimeout(() => {
@@ -1637,7 +1722,12 @@ async function launch_wasm() {
         info_container.style.display = "none";
       }, 240);
     }
-    sync_idbfs();
+    Promise.resolve(sync_idbfs()).catch((err) => {
+      console.warn("IDBFS sync failed:", err);
+      log_lifecycle("idbfs_sync_failed", {
+        message: err && err.message ? err.message : String(err),
+      });
+    });
     console.warn("Warning: Opening devtools may harm the game's performance.");
   }
   catch (err) {
@@ -1822,8 +1912,14 @@ if (start_button) {
 
 if (retry_button) {
   retry_button.addEventListener("click", () => {
+    let action = retry_action;
     hide_error_banner();
-    prepare_game();
+    if (typeof action === "function") {
+      action();
+    }
+    else {
+      prepare_game();
+    }
   });
 }
 
@@ -1875,7 +1971,9 @@ async function preview_lobby_participants_early() {
       });
     render_context_pill();
   }
-  catch {}
+  catch (err) {
+    console.warn("Early lobby participant preview failed:", err);
+  }
 }
 
 async function fetch_launch_preview_early() {
@@ -1889,7 +1987,10 @@ async function fetch_launch_preview_early() {
     let q = new URLSearchParams({channel_id});
     if (instance_id) q.set("instance_id", instance_id);
     let resp = await fetch(`/api/launch-preview?${q.toString()}`, {cache: "no-store"});
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      console.warn(`Early launch preview returned HTTP ${resp.status}.`);
+      return;
+    }
     let data = await resp.json();
     if (discord_context_resolved) return;
 
@@ -1911,69 +2012,49 @@ async function fetch_launch_preview_early() {
       is_daily: Boolean(preview_time_trial && preview_time_trial.is_daily),
     });
   }
-  catch {}
+  catch (err) {
+    console.warn("Early launch preview failed:", err);
+    log_lifecycle("launch_preview_failed", {
+      message: err && err.message ? err.message : String(err),
+    });
+  }
 }
 
-async function run_early_discord_boot() {
-  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
-
-  globalThis.stkDiscordPresence = create_discord_presence({
-    get_discord_sdk: () => globalThis.discordSdk || null,
-    get_discord_auth: () => globalThis.discordAuth || null,
-    get_public_origin: () => globalThis.stkPublicOrigin || null,
-    fetch_impl: (...args) => fetch(...args),
-    logger: console,
-    on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
-    on_snapshot: (snapshot) => {
-      if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.onContextChange === "function") {
-        globalThis.stkPerfMonitor.onContextChange(snapshot);
-      }
-    },
-  });
-  // Fire manifest, launch preview, asset index, data version, and config all at t = 0ms.
-  manifest_promise = globalThis.stkDiscordPresence.loadManifest();
-  fetch_launch_preview_early();
-  prefetch_asset_manifest(selected_quality);
-  let version_promise = get_data_version().catch(() => data_version);
-
-  try {
-    await load_config();
-    log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled)});
-  }
-  catch (err) {
-    console.error("Failed to load /config.json:", err);
-  }
-
-  version_promise.then((version) => {
-    try {
-      if (telemetry) {
-        telemetry.enrich({
-          build_version: String(version),
-          quality: selected_quality,
-        });
-      }
+function handle_early_token_result(token_result) {
+  // Update the UI immediately as soon as /api/token returns, before waiting
+  // on discordSdk.commands.authenticate().
+  if (token_result && token_result.pending_time_trial) {
+    start_time_trial_popout_tracking(token_result.pending_time_trial);
+    preview_time_trial = token_result.pending_time_trial;
+    preview_resolved = true;
+    render_context_pill();
+    if (!wasm_runtime_ready && !is_paused_for_quality) {
+      set_loading_state({text: get_early_loading_label(), indeterminate: true});
     }
-    catch {}
-  });
-
-  await init_discord((token_result) => {
-    // Update the UI immediately as soon as /api/token returns, before waiting
-    // on discordSdk.commands.authenticate().
-    if (token_result && token_result.pending_time_trial) {
-      start_time_trial_popout_tracking(token_result.pending_time_trial);
-      preview_time_trial = token_result.pending_time_trial;
-      preview_resolved = true;
-      render_context_pill();
-      if (!wasm_runtime_ready && !is_paused_for_quality) {
-        set_loading_state({text: get_early_loading_label(), indeterminate: true});
-      }
-      if (manifest_promise && typeof manifest_promise.then === "function") {
-        manifest_promise
-          .then((manifest) => apply_track_backdrop(token_result.pending_time_trial, manifest))
-          .catch(() => {});
-      }
+    if (manifest_promise && typeof manifest_promise.then === "function") {
+      manifest_promise
+        .then((manifest) => apply_track_backdrop(token_result.pending_time_trial, manifest))
+        .catch(() => {});
     }
+  }
+}
+
+function provision_player_profile_if_ready() {
+  if (!wasm_runtime_ready || typeof FS === "undefined") return;
+  let discord_username = get_discord_username(globalThis.discordAuth);
+  if (!discord_username) return;
+  let profile = provision_discord_profile({
+    fs: FS,
+    discord_auth: globalThis.discordAuth,
+    env: typeof ENV !== "undefined" ? ENV : undefined,
   });
+  log_lifecycle("discord_profile_provisioned", {
+    applied: profile.applied,
+    idbfs_skipped: true,
+  });
+}
+
+function finalize_discord_boot({is_retry = false} = {}) {
   discord_context_resolved = true;
 
   if (globalThis.stkViewport && typeof globalThis.stkViewport.markDirty === "function") {
@@ -1984,6 +2065,7 @@ async function run_early_discord_boot() {
   sync_saved_control_prefs();
   update_locale_from_environment();
 
+  let auth_status = globalThis.discordAuthStatus || null;
   try {
     let auth = globalThis.discordAuth;
     if (telemetry && auth && auth.user && auth.user.id) {
@@ -1991,8 +2073,10 @@ async function run_early_discord_boot() {
     }
     log_lifecycle("discord_init_done", {
       authenticated: Boolean(auth && auth.user),
+      auth_reason: auth_status ? auth_status.reason : null,
+      is_retry,
       locale: i18n.locale,
-      early_boot: true,
+      early_boot: !is_retry,
       wasm_ready: wasm_runtime_ready,
       hardware_acceleration:
         typeof globalThis.discordHardwareAccelerationEnabled === "boolean"
@@ -2037,6 +2121,8 @@ async function run_early_discord_boot() {
   );
 
   if (pending_tt) {
+    discord_unavailable = false;
+    hide_error_banner();
     start_time_trial_popout_tracking(pending_tt);
     let resume_source = globalThis.stkTimeTrialResumeSource || null;
     if (resume_source) {
@@ -2057,6 +2143,8 @@ async function run_early_discord_boot() {
     }
     launch_context = {connect_to_lobby: false, time_trial: pending_tt};
     render_context_pill();
+    render_quality_chip();
+    update_progress_ui();
     if (!wasm_runtime_ready && !is_paused_for_quality) {
       set_loading_state({text: get_early_loading_label(), indeterminate: true});
     }
@@ -2066,11 +2154,26 @@ async function run_early_discord_boot() {
     if (!has_seen_tutorial()) {
       open_tutorial(0);
     }
+    if (is_retry && wasm_runtime_ready) {
+      provision_player_profile_if_ready();
+      if (globalThis.stkDiscordParticipants && typeof globalThis.stkDiscordParticipants.start === "function") {
+        globalThis.stkDiscordParticipants.start().catch((err) => {
+          console.warn("Discord participant avatar sync failed:", err);
+        });
+      }
+      if (!is_paused_for_quality) {
+        prepare_game();
+      }
+    }
   }
   else if (can_auto_join_lobby) {
+    discord_unavailable = false;
+    hide_error_banner();
     stop_time_trial_popout_tracking({clear_storage: true});
     launch_context = {connect_to_lobby: true, time_trial: null};
     render_context_pill();
+    render_quality_chip();
+    update_progress_ui();
     if (!wasm_runtime_ready && !is_paused_for_quality) {
       set_loading_state({text: get_early_loading_label(), indeterminate: true});
     }
@@ -2080,15 +2183,55 @@ async function run_early_discord_boot() {
     if (!has_seen_tutorial()) {
       open_tutorial(0);
     }
+    if (is_retry && wasm_runtime_ready) {
+      provision_player_profile_if_ready();
+      if (globalThis.stkDiscordParticipants && typeof globalThis.stkDiscordParticipants.start === "function") {
+        globalThis.stkDiscordParticipants.start().catch((err) => {
+          console.warn("Discord participant avatar sync failed:", err);
+        });
+      }
+      if (!is_paused_for_quality) {
+        prepare_game();
+      }
+    }
   }
   else {
     discord_unavailable = true;
     render_context_pill();
     render_quality_chip();
     update_progress_ui();
-    show_error_banner(i18n.t("discordUnavailableBody"), {can_retry: false});
+
+    let has_frame_id = new URLSearchParams(window.location.search).has("frame_id");
+    let reason = auth_status && auth_status.reason
+      ? auth_status.reason
+      : (has_frame_id ? "authorize_failed" : "not_in_discord");
+    let retryable = Boolean(has_frame_id && (!auth_status || auth_status.retryable !== false));
+
+    if (reason === "oauth_declined") {
+      show_error_banner(i18n.t("discordAuthDeclinedBody"), {
+        can_retry: true,
+        retry_label: i18n.t("discordAuthRetry"),
+        on_retry: retry_discord_auth,
+      });
+    }
+    else if (retryable) {
+      show_error_banner(i18n.t("discordAuthFailedBody"), {
+        can_retry: true,
+        retry_label: i18n.t("discordAuthRetry"),
+        on_retry: retry_discord_auth,
+      });
+    }
+    else {
+      show_error_banner(i18n.t("discordUnavailableBody"), {can_retry: false});
+    }
+
     log_lifecycle("discord_unavailable", {
-      has_frame_id: new URLSearchParams(window.location.search).has("frame_id"),
+      reason,
+      stage: auth_status ? auth_status.stage : null,
+      code: auth_status ? auth_status.code : null,
+      retryable,
+      is_retry,
+      has_frame_id,
       has_auth: Boolean(globalThis.discordAuth && globalThis.discordAuth.user),
       has_token: Boolean(globalThis.discordAccessToken),
       has_instance_id: Boolean(globalThis.discordSdk && globalThis.discordSdk.instanceId),
@@ -2096,6 +2239,103 @@ async function run_early_discord_boot() {
   }
 
   if (telemetry) telemetry.flush();
+}
+
+async function retry_discord_auth() {
+  if (discord_auth_retrying || game_launched) return;
+  discord_auth_retrying = true;
+  discord_unavailable = false;
+  hide_error_banner();
+  render_quality_chip();
+  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
+  log_lifecycle("discord_auth_retry");
+
+  try {
+    if (!config.discord_client_id) {
+      try {
+        await load_config();
+        log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled), is_retry: true});
+      }
+      catch (err) {
+        console.error("Failed to reload /config.json:", err);
+        log_lifecycle("config_load_failed", {
+          is_retry: true,
+          message: err && err.message ? err.message : String(err),
+        });
+      }
+    }
+
+    await init_discord(handle_early_token_result);
+    finalize_discord_boot({is_retry: true});
+  }
+  catch (err) {
+    console.error("Unexpected error while retrying Discord auth:", err);
+    log_lifecycle("discord_auth_retry_error", {
+      message: err && err.message ? err.message : String(err),
+    });
+    discord_unavailable = true;
+    render_quality_chip();
+    update_progress_ui();
+    show_error_banner(i18n.t("discordAuthFailedBody"), {
+      can_retry: true,
+      retry_label: i18n.t("discordAuthRetry"),
+      on_retry: retry_discord_auth,
+    });
+    if (telemetry) telemetry.flush();
+  }
+  finally {
+    discord_auth_retrying = false;
+  }
+}
+
+async function run_early_discord_boot() {
+  set_loading_state({text: i18n.t("statusConnecting"), indeterminate: true});
+
+  globalThis.stkDiscordPresence = create_discord_presence({
+    get_discord_sdk: () => globalThis.discordSdk || null,
+    get_discord_auth: () => globalThis.discordAuth || null,
+    get_public_origin: () => globalThis.stkPublicOrigin || null,
+    fetch_impl: (...args) => fetch(...args),
+    logger: console,
+    on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
+    on_snapshot: (snapshot) => {
+      if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.onContextChange === "function") {
+        globalThis.stkPerfMonitor.onContextChange(snapshot);
+      }
+    },
+  });
+  // Fire manifest, launch preview, asset index, data version, and config all at t = 0ms.
+  manifest_promise = globalThis.stkDiscordPresence.loadManifest();
+  fetch_launch_preview_early();
+  prefetch_asset_manifest(selected_quality);
+  let version_promise = get_data_version().catch(() => data_version);
+
+  try {
+    await load_config();
+    log_lifecycle("config_loaded", {ws_enabled: Boolean(config.ws_enabled)});
+  }
+  catch (err) {
+    console.error("Failed to load /config.json:", err);
+    log_lifecycle("config_load_failed", {
+      message: err && err.message ? err.message : String(err),
+    });
+    if (telemetry) telemetry.flush();
+  }
+
+  version_promise.then((version) => {
+    try {
+      if (telemetry) {
+        telemetry.enrich({
+          build_version: String(version),
+          quality: selected_quality,
+        });
+      }
+    }
+    catch {}
+  });
+
+  await init_discord(handle_early_token_result);
+  finalize_discord_boot({is_retry: false});
 }
 
 // ============================================================
@@ -2112,18 +2352,7 @@ async function main() {
   }
   await early_boot_promise;
 
-  let discord_username = get_discord_username(globalThis.discordAuth);
-  if (discord_username) {
-    let profile = provision_discord_profile({
-      fs: FS,
-      discord_auth: globalThis.discordAuth,
-      env: typeof ENV !== "undefined" ? ENV : undefined,
-    });
-    log_lifecycle("discord_profile_provisioned", {
-      applied: profile.applied,
-      idbfs_skipped: true,
-    });
-  }
+  provision_player_profile_if_ready();
   if (config.ws_enabled) {
     set_websocket_url(config.ws_proxy);
   }
@@ -2287,6 +2516,18 @@ globalThis.stkViewport = create_viewport_tracker({
   global_scope: globalThis,
 });
 
+pip_controller = create_pip_controller({
+  get_discord_sdk: () => globalThis.discordSdk || null,
+  document_obj: document,
+  on_state_change: handle_pip_state_change,
+  logger: console,
+  on_lifecycle: log_lifecycle,
+});
+pip_controller.attach().catch((err) => {
+  console.warn("PIP visibility listener attach failed:", err);
+});
+globalThis.stkPipController = pip_controller;
+
 globalThis.stkPerfMonitor = create_perf_monitor({
   global_scope: globalThis,
   get_telemetry: () => telemetry,
@@ -2321,6 +2562,9 @@ init_telemetry_collector();
 emit_environment_diagnostics();
 
 function load_emscripten_runtime() {
+  if (emscripten_script_el && emscripten_script_el.parentNode) {
+    emscripten_script_el.parentNode.removeChild(emscripten_script_el);
+  }
   let script = document.createElement("script");
   script.src = "/game/supertuxkart.js";
   script.async = true;
@@ -2344,8 +2588,15 @@ function load_emscripten_runtime() {
       });
       telemetry.flush();
     }
-    show_error_banner(i18n.t("statusFailed"), {can_retry: false});
+    show_error_banner(i18n.t("statusFailed"), {
+      can_retry: true,
+      on_retry: () => {
+        set_loading_state({text: i18n.t("statusEngine"), indeterminate: true});
+        load_emscripten_runtime();
+      },
+    });
   };
+  emscripten_script_el = script;
   document.head.appendChild(script);
 }
 
@@ -2377,7 +2628,21 @@ let runtime_ready_watchdog = setTimeout(() => {
 let poll_runtime_interval = setInterval(() => {
   if (globalThis.ready) {
     clearTimeout(runtime_ready_watchdog);
-    main();
     clearInterval(poll_runtime_interval);
+    main().catch((err) => {
+      console.error("Fatal error during WASM bootstrap:", err);
+      if (telemetry) {
+        telemetry.record({
+          level: "error",
+          source: "error",
+          message: `main() failed: ${err && err.stack ? err.stack : String(err)}`,
+        });
+        telemetry.flush();
+      }
+      show_error_banner(
+        `${i18n.t("statusFailed")}: ${err && err.message ? err.message : String(err)}`,
+        {can_retry: true}
+      );
+    });
   }
 }, 100);

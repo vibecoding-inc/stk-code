@@ -1090,6 +1090,22 @@ void SFXManager::reallyPositionListenerNow()
 }   // reallyPositionListenerNow
 
 //-----------------------------------------------------------------------------
+/** Sets the OpenAL listener master gain (used e.g. to guarantee silence during
+ *  Discord Activity Picture-in-Picture mode even across track/menu transitions).
+ */
+void SFXManager::setListenerGain(float gain)
+{
+#ifdef ENABLE_SOUND
+    if (!m_initialized) return;
+    if (gain < 0.0f) gain = 0.0f;
+    if (gain > 1.0f) gain = 1.0f;
+    alListenerf(AL_GAIN, gain);
+#else
+    (void)gain;
+#endif
+}   // setListenerGain
+
+//-----------------------------------------------------------------------------
 /** Positional sound is cool, but creating a new object just to play a simple
  *  menu sound is not. This function allows for 'quick sounds' in a single call.
  *  \param sound_type Internal name of the sfx to play.

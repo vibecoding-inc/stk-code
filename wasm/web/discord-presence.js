@@ -327,7 +327,11 @@ export function create_discord_presence({
     try {
       on_snapshot(snapshot);
     }
-    catch {}
+    catch (err) {
+      if (logger && typeof logger.warn === "function") {
+        logger.warn("Discord presence snapshot listener failed.", err);
+      }
+    }
 
     if (!can_send()) {
       return Promise.resolve(false);
@@ -365,7 +369,14 @@ export function create_discord_presence({
           return manifest;
         }
       }
-      catch {}
+      catch (err) {
+        if (logger && typeof logger.warn === "function") {
+          logger.warn("Discord presence manifest load failed.", err);
+        }
+        on_lifecycle("presence_manifest_failed", {
+          message: err && err.message ? err.message : String(err),
+        });
+      }
       return null;
     })();
     return manifest_promise;

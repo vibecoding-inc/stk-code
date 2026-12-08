@@ -157,7 +157,10 @@ async function resolve_podium_image_for_interaction({
     challenge,
     leaderboard,
     public_origin,
-  }).catch(() => null);
+  }).catch((err) => {
+    console.warn("Interaction podium render failed (fail-open):", err && err.message ? err.message : err);
+    return null;
+  });
 
   const TIMED_OUT = Symbol("podium_timeout");
   let timer_id;
@@ -196,8 +199,8 @@ async function resolve_podium_image_for_interaction({
           fetch_impl,
         });
       }
-      catch {
-        // Fail-open on background embed update
+      catch (err) {
+        console.warn("Background podium embed update failed (fail-open):", err && err.message ? err.message : err);
       }
     })();
 
@@ -450,7 +453,11 @@ export async function handleInteractions({
                 bot_in_guild = false;
               }
             }
-            catch {
+            catch (err) {
+              console.warn(
+                `Daily channel guild membership check failed for guild ${scope.scope_id}:`,
+                err && err.message ? err.message : err
+              );
               bot_in_guild = null;
             }
 
@@ -507,8 +514,11 @@ export async function handleInteractions({
             }
           }
         }
-        catch {
-          // Fail-open on transient Discord API check errors
+        catch (err) {
+          console.warn(
+            `Daily channel access check failed for channel ${target_channel_id} (fail-open):`,
+            err && err.message ? err.message : err
+          );
         }
       }
 
