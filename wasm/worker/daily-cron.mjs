@@ -34,7 +34,7 @@ export async function handleDailyCron({
 
   let subs_result = await env.TIME_TRIALS_DB
     .prepare(
-      `SELECT guild_id, channel_id, enabled, announce_first,
+      `SELECT guild_id, channel_id, enabled, announce_first, ping_role_id,
               last_posted_date, last_challenge_id, last_message_id
        FROM daily_subscriptions
        WHERE enabled = 1
@@ -194,10 +194,28 @@ export async function handleDailyCron({
             }).catch(() => null)
           : null;
 
+      let ping_role_id = sub.ping_role_id ? String(sub.ping_role_id) : null;
+      let ping_fields = {};
+      if (ping_role_id) {
+        if (ping_role_id === scope_id) {
+          ping_fields = {
+            content: "@everyone",
+            allowed_mentions: {parse: ["everyone"]},
+          };
+        }
+        else {
+          ping_fields = {
+            content: `<@&${ping_role_id}>`,
+            allowed_mentions: {roles: [ping_role_id]},
+          };
+        }
+      }
+
       let sent = await send_message_via_bot({
         bot_token: env.DISCORD_BOT_TOKEN,
         channel_id,
         payload: {
+          ...ping_fields,
           embeds: [
             build_challenge_embed(today_challenge, today_lb, {
               podium_image_url: today_podium_url,

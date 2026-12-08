@@ -566,7 +566,9 @@ test("register_commands preserves Discord PRIMARY_ENTRY_POINT (type 4) command d
   assert.equal(registered.length, COMMANDS.length + 1);
   assert.ok(put_body.some((c) => c.name === "timetrial" && c.type === 1));
   assert.ok(put_body.some((c) => c.name === "daily" && c.type === 1));
-  assert.ok(put_body.some((c) => c.name === "daily-channel" && c.type === 1));
+  let daily_channel_cmd = put_body.find((c) => c.name === "daily-channel" && c.type === 1);
+  assert.ok(daily_channel_cmd);
+  assert.ok(daily_channel_cmd.options.some((o) => o.name === "ping_role" && o.type === 8));
   let entry = put_body.find((c) => c.type === 4);
   assert.ok(entry);
   assert.equal(entry.name, "launch");

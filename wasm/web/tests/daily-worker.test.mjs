@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleInteractions, build_bot_invite_url } from "../../worker/interactions.mjs";
+import {
+  handleInteractions,
+  build_bot_invite_url,
+  DAILY_BOT_PING_PERMS,
+} from "../../worker/interactions.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
 import { handleTimeTrials, compute_podium_hash } from "../../worker/time-trials.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
@@ -235,7 +239,7 @@ function create_daily_mock_db() {
           }
           else if (norm.startsWith("INSERT INTO daily_subscriptions")) {
             let [
-              guild_id, channel_id, enabled, announce_first,
+              guild_id, channel_id, enabled, announce_first, ping_role_id,
               last_posted_date, last_challenge_id, last_message_id,
               updated_by, updated_at,
             ] = bound;
@@ -245,6 +249,7 @@ function create_daily_mock_db() {
               channel_id,
               enabled,
               announce_first,
+              ping_role_id,
               last_posted_date: prev ? prev.last_posted_date : last_posted_date,
               last_challenge_id: prev ? prev.last_challenge_id : last_challenge_id,
               last_message_id: prev ? prev.last_message_id : last_message_id,
@@ -1083,4 +1088,254 @@ test("compute_podium_hash differentiates Daily podiums by day and kart rule from
   assert.notEqual(h_std, h_any);
   assert.notEqual(h_any, h_heavy);
   assert.notEqual(h_any, h_next);
+});
+
+test("/daily-channel configures ping_role, offers Mention Everyone OAuth when needed, and clears on disable", async () => {
+  let kp = await generate_ed25519_keypair();
+  let db = create_daily_mock_db();
+  let env = {
+    DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+    DISCORD_CLIENT_ID: "1519351150011220199",
+    DISCORD_BOT_TOKEN: "bot_123",
+    TIME_TRIALS_DB: db,
+  };
+  let fetch_impl = async () => new Response(JSON.stringify({id: "c_daily"}), {status: 200});
+  let expected_ping_url = build_bot_invite_url(
+    "1519351150011220199",
+    "g_ping",
+    DAILY_BOT_PING_PERMS
+  );
+  assert.equal(new URL(expected_ping_url).searchParams.get("permissions"), "150528");
+
+  // 1. Mentionable role without MENTION_EVERYONE -> saved cleanly, no warning or button
+  let mentionable_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m1",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "19456",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "ping_role", value: "role_ok"}],
+        resolved: {roles: {role_ok: {id: "role_ok", name: "Racers", mentionable: true}}},
+      },
+    },
+    kp
+  );
+  let mentionable_body = await (
+    await handleInteractions({request: mentionable_req, env, fetch_impl})
+  ).json();
+  assert.equal(mentionable_body.data.flags, 64);
+  assert.deepEqual(mentionable_body.data.allowed_mentions, {parse: []});
+  assert.match(mentionable_body.data.content, /<@&role_ok>/);
+  assert.doesNotMatch(mentionable_body.data.content, /Heads-up/i);
+  assert.equal(mentionable_body.data.components, undefined);
+  assert.equal(db._state.daily_subscriptions.get("g_ping").ping_role_id, "role_ok");
+
+  // 2. Non-mentionable role without MENTION_EVERYONE -> saved + warning + OAuth button
+  let unmentionable_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m2",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "19456",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "ping_role", value: "role_locked"}],
+        resolved: {roles: {role_locked: {id: "role_locked", name: "Daily", mentionable: false}}},
+      },
+    },
+    kp
+  );
+  let unmentionable_body = await (
+    await handleInteractions({request: unmentionable_req, env, fetch_impl})
+  ).json();
+  assert.equal(db._state.daily_subscriptions.get("g_ping").ping_role_id, "role_locked");
+  assert.match(unmentionable_body.data.content, /<@&role_locked>/);
+  assert.match(unmentionable_body.data.content, /Allow anyone to @mention this role/i);
+  assert.equal(unmentionable_body.data.components[0].components[0].style, 5);
+  assert.equal(unmentionable_body.data.components[0].components[0].url, expected_ping_url);
+
+  // 3. Same non-mentionable role when bot ALREADY has MENTION_EVERYONE -> no warning/button
+  let granted_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m3",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "150528",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "ping_role", value: "role_locked"}],
+        resolved: {roles: {role_locked: {id: "role_locked", name: "Daily", mentionable: false}}},
+      },
+    },
+    kp
+  );
+  let granted_body = await (
+    await handleInteractions({request: granted_req, env, fetch_impl})
+  ).json();
+  assert.doesNotMatch(granted_body.data.content, /Heads-up/i);
+  assert.equal(granted_body.data.components, undefined);
+
+  // 4. @everyone role (role_id === guild_id) without MENTION_EVERYONE -> @everyone warning + button
+  let everyone_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m4",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "19456",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "ping_role", value: "g_ping"}],
+        resolved: {roles: {g_ping: {id: "g_ping", name: "@everyone", mentionable: false}}},
+      },
+    },
+    kp
+  );
+  let everyone_body = await (
+    await handleInteractions({request: everyone_req, env, fetch_impl})
+  ).json();
+  assert.equal(db._state.daily_subscriptions.get("g_ping").ping_role_id, "g_ping");
+  assert.match(everyone_body.data.content, /`@everyone`/);
+  assert.match(everyone_body.data.content, /Mention @everyone/i);
+  assert.equal(everyone_body.data.components[0].components[0].url, expected_ping_url);
+
+  // 5. Updating another option while enabled preserves ping_role_id
+  let keep_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m5",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "150528",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "announce_first", value: false}],
+      },
+    },
+    kp
+  );
+  await handleInteractions({request: keep_req, env, fetch_impl});
+  assert.equal(db._state.daily_subscriptions.get("g_ping").ping_role_id, "g_ping");
+
+  // 6. Disabling auto-posting clears ping_role_id
+  let disable_req = await make_signed_interaction(
+    {
+      type: 2,
+      token: "t_m6",
+      guild_id: "g_ping",
+      channel_id: "c_daily",
+      app_permissions: "150528",
+      authorizing_integration_owners: {"0": "g_ping"},
+      member: {permissions: "16", user: {id: "u1", username: "mod", global_name: "Mod"}},
+      data: {
+        name: "daily-channel",
+        options: [{name: "enabled", value: false}],
+      },
+    },
+    kp
+  );
+  let disable_body = await (
+    await handleInteractions({request: disable_req, env, fetch_impl})
+  ).json();
+  assert.equal(db._state.daily_subscriptions.get("g_ping").enabled, 0);
+  assert.equal(db._state.daily_subscriptions.get("g_ping").ping_role_id, null);
+  assert.match(disable_body.data.content, /cleared/i);
+});
+
+test("handleDailyCron pings configured role (or @everyone) only on today's new Daily post", async () => {
+  let db = create_daily_mock_db();
+  let r2 = create_mock_r2();
+  let now_ms = Date.UTC(2026, 11, 2, 23, 0, 5); // 2026-12-03 00:00:05 Vienna
+
+  db._state.users.set("u1", {user_id: "u1", username: "alice", display_name: "Alice", avatar: null});
+  db._state.scope_members.set("guild|g_role|u1", {guild_nick: null, guild_avatar: null});
+  db._state.daily_runs.set("2026-12-02|u1", {
+    day_key: "2026-12-02",
+    user_id: "u1",
+    run_id: "r1",
+    kart: "tux",
+    kart_color: 0,
+    time_ms: 60500,
+    r2_key: "replays/daily/2026-12-02/r1.replay.gz",
+    replay_version: 4,
+    updated_at: now_ms - 7200000,
+  });
+
+  db._state.daily_subscriptions.set("g_role", {
+    guild_id: "g_role",
+    channel_id: "ch_role",
+    enabled: 1,
+    announce_first: 1,
+    ping_role_id: "999888777",
+    last_posted_date: "2026-12-02",
+    last_challenge_id: "prev_role",
+    last_message_id: "prev_msg_role",
+    updated_by: "u1",
+    updated_at: now_ms - 86400000,
+  });
+
+  db._state.daily_subscriptions.set("g_all", {
+    guild_id: "g_all",
+    channel_id: "ch_all",
+    enabled: 1,
+    announce_first: 1,
+    ping_role_id: "g_all",
+    last_posted_date: null,
+    last_challenge_id: null,
+    last_message_id: null,
+    updated_by: "u2",
+    updated_at: now_ms - 86400000,
+  });
+
+  let discord_calls = [];
+  let next_msg_id = 500;
+  let fetch_impl = async (url, init = {}) => {
+    let body = init.body ? JSON.parse(init.body) : null;
+    discord_calls.push({url, method: init.method, body});
+    return new Response(JSON.stringify({id: `msg_${next_msg_id++}`}), {status: 200});
+  };
+
+  let env = {
+    DISCORD_BOT_TOKEN: "bot_123",
+    PUBLIC_ORIGIN: "https://stk.example.workers.dev",
+    TIME_TRIALS_DB: db,
+    REPLAYS: r2,
+  };
+
+  let res = await handleDailyCron({env, now_ms, fetch_impl});
+  assert.equal(res.posted, 2);
+  assert.equal(res.errors, 0);
+
+  let role_posts = discord_calls.filter(
+    (c) => c.url.includes("/ch_role/messages") && c.method === "POST"
+  );
+  assert.equal(role_posts.length, 2);
+  // Recap does NOT ping the role
+  assert.equal(role_posts[0].body.content, undefined);
+  assert.equal(role_posts[0].body.allowed_mentions, undefined);
+  // New Daily post DOES ping the configured role
+  assert.equal(role_posts[1].body.content, "<@&999888777>");
+  assert.deepEqual(role_posts[1].body.allowed_mentions, {roles: ["999888777"]});
+
+  let all_posts = discord_calls.filter(
+    (c) => c.url.includes("/ch_all/messages") && c.method === "POST"
+  );
+  assert.equal(all_posts.length, 1);
+  assert.equal(all_posts[0].body.content, "@everyone");
+  assert.deepEqual(all_posts[0].body.allowed_mentions, {parse: ["everyone"]});
 });

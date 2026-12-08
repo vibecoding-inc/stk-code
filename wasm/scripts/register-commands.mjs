@@ -92,6 +92,12 @@ export const COMMANDS = [
         type: 5, // BOOLEAN
         required: false,
       },
+      {
+        name: "ping_role",
+        description: "Role to ping when a new midnight Daily drops (cleared when disabled)",
+        type: 8, // ROLE
+        required: false,
+      },
     ],
   },
 ];

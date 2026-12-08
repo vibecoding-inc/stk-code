@@ -57,14 +57,21 @@ const PERM_MANAGE_CHANNELS = 0x10n;
 const PERM_VIEW_CHANNEL = 0x400n;
 const PERM_SEND_MESSAGES = 0x800n;
 const PERM_EMBED_LINKS = 0x4000n;
-const DAILY_BOT_REQUIRED_PERMS =
+const PERM_MENTION_EVERYONE = 0x20000n;
+export const DAILY_BOT_REQUIRED_PERMS =
   PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_EMBED_LINKS; // 19456
+export const DAILY_BOT_PING_PERMS =
+  DAILY_BOT_REQUIRED_PERMS | PERM_MENTION_EVERYONE; // 150528
 
-export function build_bot_invite_url(client_id, guild_id = null) {
+export function build_bot_invite_url(
+  client_id,
+  guild_id = null,
+  permissions = DAILY_BOT_REQUIRED_PERMS
+) {
   if (!client_id) return null;
   let params = new URLSearchParams({
     client_id: String(client_id),
-    permissions: String(DAILY_BOT_REQUIRED_PERMS),
+    permissions: String(permissions),
     integration_type: "0",
     scope: "bot applications.commands",
   });
@@ -102,6 +109,17 @@ function get_missing_daily_permissions(app_permissions_raw) {
     if ((bits & PERM_SEND_MESSAGES) === 0n) missing.push("Send Messages");
     if ((bits & PERM_EMBED_LINKS) === 0n) missing.push("Embed Links");
     return missing;
+  }
+  catch {
+    return null;
+  }
+}
+
+function has_mention_everyone_permission(app_permissions_raw) {
+  if (app_permissions_raw === undefined || app_permissions_raw === null) return null;
+  try {
+    let bits = BigInt(String(app_permissions_raw));
+    return (bits & PERM_ADMINISTRATOR) !== 0n || (bits & PERM_MENTION_EVERYONE) !== 0n;
   }
   catch {
     return null;
@@ -392,6 +410,22 @@ export async function handleInteractions({
         raw_announce !== undefined
           ? (raw_announce ? 1 : 0)
           : (existing ? Number(existing.announce_first) : 1);
+      let raw_ping_role = get_option(data.options, "ping_role");
+      let ping_role_id = enabled
+        ? (raw_ping_role
+            ? String(raw_ping_role)
+            : (existing && existing.ping_role_id ? String(existing.ping_role_id) : null))
+        : null;
+      let resolved_role =
+        raw_ping_role && data.resolved && data.resolved.roles
+          ? data.resolved.roles[String(raw_ping_role)] || null
+          : null;
+      let is_everyone_role = Boolean(ping_role_id && ping_role_id === scope.scope_id);
+      let role_needs_mention_everyone =
+        is_everyone_role || Boolean(resolved_role && resolved_role.mentionable === false);
+      if (enabled && role_needs_mention_everyone) {
+        invite_url = build_bot_invite_url(client_id, scope.scope_id, DAILY_BOT_PING_PERMS);
+      }
 
       if (enabled && env.DISCORD_BOT_TOKEN) {
         try {
@@ -481,14 +515,15 @@ export async function handleInteractions({
       await env.TIME_TRIALS_DB
         .prepare(
           `INSERT INTO daily_subscriptions (
-             guild_id, channel_id, enabled, announce_first,
+             guild_id, channel_id, enabled, announce_first, ping_role_id,
              last_posted_date, last_challenge_id, last_message_id,
              updated_by, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(guild_id) DO UPDATE SET
              channel_id = excluded.channel_id,
              enabled = excluded.enabled,
              announce_first = excluded.announce_first,
+             ping_role_id = excluded.ping_role_id,
              updated_by = excluded.updated_by,
              updated_at = excluded.updated_at`
         )
@@ -497,6 +532,7 @@ export async function handleInteractions({
           target_channel_id,
           enabled ? 1 : 0,
           announce_first,
+          ping_role_id,
           existing ? existing.last_posted_date : null,
           existing ? existing.last_challenge_id : null,
           existing ? existing.last_message_id : null,
@@ -505,13 +541,45 @@ export async function handleInteractions({
         )
         .run();
 
+      let role_label = ping_role_id
+        ? (is_everyone_role ? "`@everyone`" : `<@&${ping_role_id}>`)
+        : "off";
       let msg = enabled
-        ? `✅ Daily Time Trial auto-posting **enabled** in <#${target_channel_id}> (daily rollover at **00:00 ${DAILY_TIMEZONE}**; #1 announcements: **${announce_first ? "on" : "off"}**).`
-        : `🛑 Daily Time Trial auto-posting **disabled** for this server (#1 announcements: **${announce_first ? "on" : "off"}**). You can still play anytime with \`/daily\`.`;
+        ? `✅ Daily Time Trial auto-posting **enabled** in <#${target_channel_id}> (daily rollover at **00:00 ${DAILY_TIMEZONE}**; #1 announcements: **${announce_first ? "on" : "off"}**; role ping: **${role_label}**).`
+        : `🛑 Daily Time Trial auto-posting **disabled** for this server (#1 announcements: **${announce_first ? "on" : "off"}**; role ping: **cleared**). You can still play anytime with \`/daily\`.`;
+
+      let components;
+      if (enabled && ping_role_id && role_needs_mention_everyone) {
+        let can_mention_everyone = has_mention_everyone_permission(interaction.app_permissions);
+        if (can_mention_everyone === false) {
+          let ping_invite_url = build_bot_invite_url(
+            client_id,
+            scope.scope_id,
+            DAILY_BOT_PING_PERMS
+          );
+          if (is_everyone_role) {
+            msg +=
+              "\n\n⚠️ **Heads-up:** Discord silently suppresses `@everyone` pings from bots unless the bot has the **Mention @everyone, @here, and All Roles** permission. Use the button below (or **Server Settings → Roles**) to grant it — your setting is already saved.";
+          }
+          else {
+            msg +=
+              `\n\n⚠️ **Heads-up:** ${role_label} does not have **"Allow anyone to @mention this role"** enabled, so Discord will silently suppress the ping unless you either make the role mentionable or grant the bot **Mention @everyone, @here, and All Roles** (via the button below or **Server Settings → Roles**) — your setting is already saved.`;
+          }
+          components = build_bot_invite_components(
+            ping_invite_url,
+            "Grant Mention Permission"
+          );
+        }
+      }
 
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
-        data: {content: msg, flags: 64},
+        data: {
+          content: msg,
+          ...(components ? {components} : {}),
+          allowed_mentions: {parse: []},
+          flags: 64,
+        },
       });
     }
 
