@@ -205,7 +205,21 @@ function create_daily_mock_db() {
               user_id, channel_id, challenge_id, message_id,
               interaction_token, token_expires_at, followups_used: 0,
               expires_at, consumed: 0, launch_mode: launch_mode || "play",
+              instance_id: null,
             });
+          }
+          else if (norm.startsWith("UPDATE pending_launches SET consumed = 1, instance_id = ?")) {
+            let [instance_id, user_id, channel_id] = bound;
+            let p = pending_launches.get(`${user_id}|${channel_id}`);
+            if (p) {
+              p.consumed = 1;
+              p.instance_id = instance_id || null;
+            }
+          }
+          else if (norm.startsWith("UPDATE pending_launches SET instance_id = ?")) {
+            let [instance_id, user_id, channel_id] = bound;
+            let p = pending_launches.get(`${user_id}|${channel_id}`);
+            if (p) p.instance_id = instance_id || null;
           }
           else if (norm.startsWith("UPDATE pending_launches SET consumed = 1")) {
             let [user_id, channel_id] = bound;
@@ -305,6 +319,30 @@ function create_daily_mock_db() {
           if (norm.startsWith("SELECT announce_first FROM daily_subscriptions WHERE guild_id")) {
             let sub = daily_subscriptions.get(bound[0]);
             return sub ? {announce_first: sub.announce_first} : null;
+          }
+          if (norm.startsWith("SELECT p.challenge_id, p.launch_mode, p.consumed, p.expires_at, p.instance_id")) {
+            let [user_id, channel_id] = bound;
+            let p = pending_launches.get(`${user_id}|${channel_id}`);
+            if (!p) return null;
+            let c = challenges.get(p.challenge_id);
+            if (!c) return null;
+            return {
+              challenge_id: p.challenge_id,
+              launch_mode: p.launch_mode || "play",
+              consumed: p.consumed,
+              expires_at: p.expires_at,
+              instance_id: p.instance_id || null,
+              track: c.track,
+              difficulty: c.difficulty,
+              laps: c.laps,
+              reverse: c.reverse,
+              scope_type: c.scope_type,
+              scope_id: c.scope_id,
+              challenge_type: c.challenge_type,
+              day_key: c.day_key,
+              kart_rule_type: c.kart_rule_type,
+              kart_rule_value: c.kart_rule_value,
+            };
           }
           if (norm.startsWith("SELECT p.challenge_id, p.launch_mode, c.track") || norm.startsWith("SELECT p.challenge_id, c.track")) {
             let [user_id, channel_id, now] = bound;

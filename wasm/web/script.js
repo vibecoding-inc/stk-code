@@ -46,6 +46,8 @@ import {
 import {
   DEFAULT_BACKDROP_URL,
   VALID_QUALITIES,
+  clear_time_trial_popout_hint,
+  consume_time_trial_popout_hint,
   describe_launch_mode,
   get_saved_quality,
   has_seen_tutorial,
@@ -53,6 +55,7 @@ import {
   needs_ios_motion_permission,
   resolve_initial_quality,
   resolve_track_backdrop_url,
+  save_time_trial_popout_hint,
   set_saved_quality,
 } from "/launcher-state.js";
 
@@ -152,6 +155,9 @@ let lobby_participants = [];
 let preview_time_trial = null; // early read-only preview from /api/launch-preview
 let preview_resolved = false;
 let launch_context = null; // authoritative {connect_to_lobby, time_trial} after /api/token
+let popout_resume_hint = null;
+let active_time_trial_popout = null;
+let popout_heartbeat_timer = null;
 let preconnect_promise = null;
 let load_abort_controller = null;
 let load_generation = 0;
@@ -1339,6 +1345,77 @@ async function load_config() {
   set_config(await response.json());
 }
 
+function get_current_discord_channel_id() {
+  let sdk = globalThis.discordSdk;
+  if (sdk && sdk.channelId) return String(sdk.channelId);
+  try {
+    let params = new URLSearchParams(window.location.search || "");
+    return params.get("channel_id") || "";
+  }
+  catch {
+    return "";
+  }
+}
+
+function get_current_discord_instance_id() {
+  let sdk = globalThis.discordSdk;
+  if (sdk && sdk.instanceId) return String(sdk.instanceId);
+  try {
+    let params = new URLSearchParams(window.location.search || "");
+    return params.get("instance_id") || "";
+  }
+  catch {
+    return "";
+  }
+}
+
+function start_time_trial_popout_tracking(pending_tt) {
+  if (!pending_tt || !pending_tt.challenge_id) return;
+  let channel_id = get_current_discord_channel_id();
+  if (!channel_id) return;
+  active_time_trial_popout = {
+    challenge_id: String(pending_tt.challenge_id),
+    channel_id,
+    instance_id: get_current_discord_instance_id() || null,
+    preview: pending_tt,
+  };
+  save_time_trial_popout_hint({...active_time_trial_popout, unloaded_at: null});
+  if (popout_heartbeat_timer !== null) {
+    clearInterval(popout_heartbeat_timer);
+  }
+  popout_heartbeat_timer = setInterval(() => {
+    if (!active_time_trial_popout) return;
+    save_time_trial_popout_hint({...active_time_trial_popout, unloaded_at: null});
+  }, 3000);
+}
+
+function stop_time_trial_popout_tracking({clear_storage = false} = {}) {
+  active_time_trial_popout = null;
+  if (popout_heartbeat_timer !== null) {
+    clearInterval(popout_heartbeat_timer);
+    popout_heartbeat_timer = null;
+  }
+  if (clear_storage) {
+    let channel_id = get_current_discord_channel_id();
+    if (channel_id) {
+      clear_time_trial_popout_hint({channel_id});
+    }
+  }
+}
+
+function flush_time_trial_popout_on_unload() {
+  if (!active_time_trial_popout) return;
+  let now = Date.now();
+  save_time_trial_popout_hint({
+    ...active_time_trial_popout,
+    active_at: now,
+    unloaded_at: now,
+  });
+}
+
+window.addEventListener("pagehide", flush_time_trial_popout_on_unload);
+window.addEventListener("beforeunload", flush_time_trial_popout_on_unload);
+
 async function init_discord(on_token_result = null) {
   await init_discord_activity({
     config,
@@ -1348,6 +1425,7 @@ async function init_discord(on_token_result = null) {
     logger: console,
     global_scope: globalThis,
     on_token_result,
+    resume_challenge_id: popout_resume_hint ? popout_resume_hint.challenge_id : null,
   });
 }
 
@@ -1815,7 +1893,11 @@ async function fetch_launch_preview_early() {
     let data = await resp.json();
     if (discord_context_resolved) return;
 
-    preview_time_trial = (data && data.pending_time_trial) || null;
+    let preview = (data && data.pending_time_trial) || null;
+    if (!preview && popout_resume_hint && popout_resume_hint.preview) {
+      preview = popout_resume_hint.preview;
+    }
+    preview_time_trial = preview;
     preview_resolved = true;
     render_context_pill();
     if (!wasm_runtime_ready && !is_paused_for_quality) {
@@ -1878,6 +1960,7 @@ async function run_early_discord_boot() {
     // Update the UI immediately as soon as /api/token returns, before waiting
     // on discordSdk.commands.authenticate().
     if (token_result && token_result.pending_time_trial) {
+      start_time_trial_popout_tracking(token_result.pending_time_trial);
       preview_time_trial = token_result.pending_time_trial;
       preview_resolved = true;
       render_context_pill();
@@ -1954,6 +2037,24 @@ async function run_early_discord_boot() {
   );
 
   if (pending_tt) {
+    start_time_trial_popout_tracking(pending_tt);
+    let resume_source = globalThis.stkTimeTrialResumeSource || null;
+    if (resume_source) {
+      let current_instance_id = get_current_discord_instance_id();
+      log_lifecycle("time_trial_popout_resumed", {
+        resume_source,
+        challenge_id: pending_tt.challenge_id || null,
+        track: pending_tt.track || null,
+        watch_best: Boolean(pending_tt.watch_best),
+        had_local_hint: Boolean(popout_resume_hint),
+        same_instance_as_hint:
+          popout_resume_hint && popout_resume_hint.instance_id && current_instance_id
+            ? popout_resume_hint.instance_id === current_instance_id
+            : null,
+        hint_age_ms: popout_resume_hint ? popout_resume_hint.age_ms : null,
+        hint_had_unload: popout_resume_hint ? popout_resume_hint.had_unload : null,
+      });
+    }
     launch_context = {connect_to_lobby: false, time_trial: pending_tt};
     render_context_pill();
     if (!wasm_runtime_ready && !is_paused_for_quality) {
@@ -1967,6 +2068,7 @@ async function run_early_discord_boot() {
     }
   }
   else if (can_auto_join_lobby) {
+    stop_time_trial_popout_tracking({clear_storage: true});
     launch_context = {connect_to_lobby: true, time_trial: null};
     render_context_pill();
     if (!wasm_runtime_ready && !is_paused_for_quality) {
@@ -2245,6 +2347,15 @@ function load_emscripten_runtime() {
     show_error_banner(i18n.t("statusFailed"), {can_retry: false});
   };
   document.head.appendChild(script);
+}
+
+// Consume any short-lived Time Trial pop-out resume hint at t = 0ms before
+// OAuth/WASM startup so reload latency is measured accurately at iframe boot.
+{
+  let boot_channel_id = get_current_discord_channel_id();
+  if (boot_channel_id) {
+    popout_resume_hint = consume_time_trial_popout_hint({channel_id: boot_channel_id});
+  }
 }
 
 // Start /api/launch-preview, presence manifest, config, and Discord auth FIRST

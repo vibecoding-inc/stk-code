@@ -52,6 +52,15 @@ function is_valid_snowflake(id) {
   return typeof id === "string" && /^\d{15,22}$/.test(id);
 }
 
+function is_valid_challenge_id(id) {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 64 &&
+    /^[A-Za-z0-9_-]+$/.test(id)
+  );
+}
+
 function format_pending_time_trial(pending, now) {
   if (!pending) return null;
   let watch_best = pending.launch_mode === "watch_best";
@@ -113,18 +122,21 @@ export async function handleLaunchPreview({request, env, fetch_impl = fetch, now
   }
 
   try {
+    let valid_instance_id = is_valid_instance_id(instance_id) ? instance_id : "";
     let result = await env.TIME_TRIALS_DB
       .prepare(
-        `SELECT p.user_id, p.challenge_id, p.launch_mode, c.track, c.difficulty, c.laps, c.reverse,
+        `SELECT p.user_id, p.challenge_id, p.launch_mode, p.consumed, p.instance_id,
+                c.track, c.difficulty, c.laps, c.reverse,
                 c.scope_type, c.scope_id,
                 c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
          FROM pending_launches p
          INNER JOIN challenges c ON c.challenge_id = p.challenge_id
-         WHERE p.channel_id = ? AND p.consumed = 0 AND p.expires_at > ?
-         ORDER BY p.expires_at DESC
+         WHERE p.channel_id = ?
+           AND ((p.consumed = 0 AND p.expires_at > ?) OR (p.consumed = 1 AND p.instance_id = ?))
+         ORDER BY p.consumed ASC, p.expires_at DESC
          LIMIT 5`
       )
-      .bind(channel_id, now_ms)
+      .bind(channel_id, now_ms, valid_instance_id)
       .all();
 
     let rows = result && Array.isArray(result.results) ? result.results : [];
@@ -232,6 +244,9 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
   // Optional Time Trial session verification & pending-launch handoff.
   // Fail-open on regular launches if bot/JWT secrets are not configured yet.
   let instance_id = payload.instance_id;
+  let resume_challenge_id = is_valid_challenge_id(payload.resume_challenge_id)
+    ? payload.resume_challenge_id
+    : null;
   if (is_valid_instance_id(instance_id) && env.DISCORD_BOT_TOKEN && env.JWT_SECRET) {
     try {
       let [user_resp, inst_resp] = await Promise.all([
@@ -292,15 +307,15 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
           let pending_promise = env.TIME_TRIALS_DB
             ? env.TIME_TRIALS_DB
                 .prepare(
-                  `SELECT p.challenge_id, p.launch_mode, c.track, c.difficulty, c.laps, c.reverse,
+                  `SELECT p.challenge_id, p.launch_mode, p.consumed, p.expires_at, p.instance_id,
+                          c.track, c.difficulty, c.laps, c.reverse,
                           c.scope_type, c.scope_id,
                           c.challenge_type, c.day_key, c.kart_rule_type, c.kart_rule_value
                    FROM pending_launches p
                    INNER JOIN challenges c ON c.challenge_id = p.challenge_id
-                   WHERE p.user_id = ? AND p.channel_id = ?
-                     AND p.consumed = 0 AND p.expires_at > ?`
+                   WHERE p.user_id = ? AND p.channel_id = ?`
                 )
-                .bind(String(user.id), channel_id, now)
+                .bind(String(user.id), channel_id)
                 .first()
             : Promise.resolve(null);
 
@@ -318,17 +333,50 @@ export async function handleTokenExchange({request, env, ctx = null, fetch_impl 
           if (env.TIME_TRIALS_DB) {
             let consume_promise = null;
             if (pending && pending.scope_type === scope_type && pending.scope_id === scope_id) {
-              consume_promise = env.TIME_TRIALS_DB
-                .prepare(
-                  `UPDATE pending_launches SET consumed = 1
-                   WHERE user_id = ? AND channel_id = ?`
-                )
-                .bind(String(user.id), channel_id)
-                .run();
+              let is_fresh_pending =
+                Number(pending.consumed) === 0 && Number(pending.expires_at) > now;
+              let is_same_instance_resume =
+                Number(pending.consumed) === 1 &&
+                Boolean(pending.instance_id) &&
+                String(pending.instance_id) === instance_id;
+              let is_client_fallback_resume =
+                !is_fresh_pending &&
+                !is_same_instance_resume &&
+                Number(pending.consumed) === 1 &&
+                Boolean(resume_challenge_id) &&
+                pending.challenge_id === resume_challenge_id &&
+                users.length <= 1;
 
-              let formatted = format_pending_time_trial(pending, now);
-              if (formatted) {
-                out.pending_time_trial = formatted;
+              if (is_fresh_pending || is_same_instance_resume || is_client_fallback_resume) {
+                let formatted = format_pending_time_trial(pending, now);
+                if (is_fresh_pending) {
+                  consume_promise = env.TIME_TRIALS_DB
+                    .prepare(
+                      `UPDATE pending_launches SET consumed = 1, instance_id = ?
+                       WHERE user_id = ? AND channel_id = ?`
+                    )
+                    .bind(formatted ? instance_id : null, String(user.id), channel_id)
+                    .run();
+                }
+                else if (is_client_fallback_resume && formatted) {
+                  consume_promise = env.TIME_TRIALS_DB
+                    .prepare(
+                      `UPDATE pending_launches SET instance_id = ?
+                       WHERE user_id = ? AND channel_id = ?`
+                    )
+                    .bind(instance_id, String(user.id), channel_id)
+                    .run();
+                }
+
+                if (formatted) {
+                  out.pending_time_trial = formatted;
+                  if (is_same_instance_resume) {
+                    out.time_trial_resume_source = "instance_id";
+                  }
+                  else if (is_client_fallback_resume) {
+                    out.time_trial_resume_source = "client_fallback";
+                  }
+                }
               }
             }
 

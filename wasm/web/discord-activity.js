@@ -6,6 +6,7 @@ export async function init_discord_activity({
   logger,
   global_scope,
   on_token_result = null,
+  resume_challenge_id = null,
 }) {
   try {
     if (!new URLSearchParams(search).has("frame_id")) {
@@ -59,6 +60,9 @@ export async function init_discord_activity({
     if (discord_sdk.instanceId) {
       token_payload.instance_id = discord_sdk.instanceId;
     }
+    if (typeof resume_challenge_id === "string" && resume_challenge_id.length > 0) {
+      token_payload.resume_challenge_id = resume_challenge_id;
+    }
     let response = await fetch_impl("/api/token", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -74,6 +78,7 @@ export async function init_discord_activity({
     global_scope.discordSessionToken = result.session_token || null;
     global_scope.discordGuildMember = result.guild_member || null;
     global_scope.stkPendingTimeTrial = result.pending_time_trial || null;
+    global_scope.stkTimeTrialResumeSource = result.time_trial_resume_source || null;
     global_scope.stkPublicOrigin = result.public_origin || null;
 
     if (typeof on_token_result === "function") {

@@ -1080,8 +1080,8 @@ export async function handleInteractions({
         .prepare(
           `INSERT INTO pending_launches (
              user_id, channel_id, challenge_id, message_id,
-             interaction_token, token_expires_at, followups_used, expires_at, consumed, launch_mode
-           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?)
+             interaction_token, token_expires_at, followups_used, expires_at, consumed, launch_mode, instance_id
+           ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, ?, NULL)
            ON CONFLICT(user_id, channel_id) DO UPDATE SET
              challenge_id = excluded.challenge_id,
              message_id = excluded.message_id,
@@ -1090,7 +1090,8 @@ export async function handleInteractions({
              followups_used = 0,
              expires_at = excluded.expires_at,
              consumed = 0,
-             launch_mode = excluded.launch_mode`
+             launch_mode = excluded.launch_mode,
+             instance_id = NULL`
         )
         .bind(
           user.user_id,

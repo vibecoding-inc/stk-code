@@ -424,3 +424,43 @@ test("detect_mobile_touch prefers Discord platform over UA and avoids desktop to
     false
   );
 });
+
+test("init_discord_activity forwards resume_challenge_id and records time_trial_resume_source", {concurrency: false}, async () => {
+  let sent_body = null;
+  let global_scope = {};
+  let logger = {log() {}, warn() {}};
+
+  await init_discord_activity({
+    config: {discord_client_id: "client-id"},
+    search: "?frame_id=777",
+    resume_challenge_id: "ch_popout_9",
+    create_discord_sdk() {
+      return {
+        instanceId: "inst_popout_9",
+        ready: async () => {},
+        commands: {
+          authorize: async () => ({code: "discord-code"}),
+          authenticate: async () => ({user: {id: "42", username: "tux"}}),
+        },
+      };
+    },
+    fetch_impl: async (_url, init) => {
+      sent_body = JSON.parse(init.body);
+      return Response.json({
+        access_token: "tok",
+        pending_time_trial: {challenge_id: "ch_popout_9", track: "abyss", laps: 1},
+        time_trial_resume_source: "client_fallback",
+      });
+    },
+    logger,
+    global_scope,
+  });
+
+  assert.deepEqual(sent_body, {
+    code: "discord-code",
+    instance_id: "inst_popout_9",
+    resume_challenge_id: "ch_popout_9",
+  });
+  assert.equal(global_scope.stkPendingTimeTrial.challenge_id, "ch_popout_9");
+  assert.equal(global_scope.stkTimeTrialResumeSource, "client_fallback");
+});

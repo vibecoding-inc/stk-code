@@ -12,7 +12,11 @@ import {
 import {
   DEFAULT_BACKDROP_URL,
   QUALITY_STORAGE_KEY,
+  TT_POPOUT_RESUME_STORAGE_KEY,
+  TT_POPOUT_RESUME_TTL_MS,
   TUTORIAL_SEEN_STORAGE_KEY,
+  clear_time_trial_popout_hint,
+  consume_time_trial_popout_hint,
   describe_launch_mode,
   get_saved_quality,
   has_seen_tutorial,
@@ -20,6 +24,7 @@ import {
   needs_ios_motion_permission,
   resolve_initial_quality,
   resolve_track_backdrop_url,
+  save_time_trial_popout_hint,
   set_saved_quality,
 } from "../launcher-state.js";
 
@@ -279,4 +284,101 @@ test("all /ui/ asset references in index.html and script.js exist on disk", () =
     let full = path.join(WEB_DIR, rel.slice(1));
     assert.ok(fs.existsSync(full), `Missing static UI asset: ${rel}`);
   }
+});
+
+test("Time Trial pop-out resume hint is single-use, channel-scoped, TTL-bounded, and fail-open", () => {
+  let storage = create_memory_storage();
+  let t0 = 1_700_000_000_000;
+
+  assert.equal(
+    save_time_trial_popout_hint(
+      {
+        challenge_id: "ch_abc",
+        channel_id: "chan_1",
+        instance_id: "inst_1",
+        unloaded_at: t0,
+        preview: {
+          track: "abyss",
+          track_name: "Abyss",
+          laps: 3,
+          is_daily: true,
+          daily_number: 7,
+          kart_rule_label: "Light Karts",
+          watch_best: false,
+        },
+      },
+      {storage, now_ms: t0}
+    ),
+    true
+  );
+
+  // Another channel cannot consume or delete chan_1's hint
+  assert.equal(consume_time_trial_popout_hint({channel_id: "chan_2", storage, now_ms: t0 + 500}), null);
+  assert.ok(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY));
+
+  // Matching channel within TTL consumes once and removes the key
+  let consumed = consume_time_trial_popout_hint({channel_id: "chan_1", storage, now_ms: t0 + 1200});
+  assert.deepEqual(consumed, {
+    challenge_id: "ch_abc",
+    channel_id: "chan_1",
+    instance_id: "inst_1",
+    preview: {
+      track: "abyss",
+      track_name: "Abyss",
+      laps: 3,
+      is_daily: true,
+      daily_number: 7,
+      kart_rule_label: "Light Karts",
+      watch_best: false,
+    },
+    had_unload: true,
+    age_ms: 1200,
+  });
+  assert.equal(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY), null);
+  assert.equal(consume_time_trial_popout_hint({channel_id: "chan_1", storage, now_ms: t0 + 1500}), null);
+
+  // Heartbeat-only hint (pop-out iframe booted before old pagehide fired) works within TTL
+  save_time_trial_popout_hint(
+    {challenge_id: "ch_live", channel_id: "chan_1", instance_id: "inst_1"},
+    {storage, now_ms: t0}
+  );
+  let overlap = consume_time_trial_popout_hint({channel_id: "chan_1", storage, now_ms: t0 + 2000});
+  assert.equal(overlap.challenge_id, "ch_live");
+  assert.equal(overlap.had_unload, false);
+
+  // Expired hint returns null and clears storage
+  save_time_trial_popout_hint(
+    {challenge_id: "ch_old", channel_id: "chan_1", unloaded_at: t0},
+    {storage, now_ms: t0}
+  );
+  assert.equal(
+    consume_time_trial_popout_hint({
+      channel_id: "chan_1",
+      storage,
+      now_ms: t0 + TT_POPOUT_RESUME_TTL_MS + 1,
+    }),
+    null
+  );
+  assert.equal(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY), null);
+
+  // clear_time_trial_popout_hint only clears matching channel
+  save_time_trial_popout_hint({challenge_id: "ch_keep", channel_id: "chan_1"}, {storage, now_ms: t0});
+  assert.equal(clear_time_trial_popout_hint({channel_id: "chan_2", storage}), false);
+  assert.ok(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY));
+  assert.equal(clear_time_trial_popout_hint({channel_id: "chan_1", storage}), true);
+  assert.equal(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY), null);
+
+  // Malformed JSON and throwing storage fail open cleanly
+  storage.setItem(TT_POPOUT_RESUME_STORAGE_KEY, "{not-json");
+  assert.equal(consume_time_trial_popout_hint({channel_id: "chan_1", storage, now_ms: t0}), null);
+  assert.equal(storage.getItem(TT_POPOUT_RESUME_STORAGE_KEY), null);
+
+  let broken_storage = {
+    getItem() { throw new Error("blocked"); },
+    setItem() { throw new Error("blocked"); },
+    removeItem() { throw new Error("blocked"); },
+  };
+  assert.equal(save_time_trial_popout_hint({challenge_id: "ch_x", channel_id: "chan_1"}, {storage: broken_storage}), false);
+  assert.equal(consume_time_trial_popout_hint({channel_id: "chan_1", storage: broken_storage}), null);
+  assert.equal(clear_time_trial_popout_hint({channel_id: "chan_1", storage: broken_storage}), false);
 });
