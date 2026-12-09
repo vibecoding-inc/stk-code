@@ -968,10 +968,10 @@ bool InputManager::masterPlayerOnly() const
 EventPropagation InputManager::input(const SEvent& event)
 {
 #ifdef __EMSCRIPTEN__
-    // Tune gyroscope steering range for phones (~5 deg deadzone, ~42 deg full
-    // lock with default tilt_factor=4.0, deadzone=0.1, sensitivity_x=0.2)
-    // while keeping getOrientation() at the true physical angle for horizon roll.
-    const float ORIENTATION_MULTIPLIER = 4.5f;
+    // Tune gyroscope steering range for phones (~3.6 deg deadzone, ~29 deg full
+    // lock with default tilt_factor=4.0, deadzone=0.1, sensitivity_x=0.2 and
+    // non-linear tilt curve).
+    const float ORIENTATION_MULTIPLIER = 6.4f;
 #else
     const float ORIENTATION_MULTIPLIER = 10.0f;
 #endif
@@ -1261,12 +1261,13 @@ EventPropagation InputManager::input(const SEvent& event)
             if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
             {
                 device->updateOrientationFromAccelerometer((float)event.AccelerometerEvent.X,
-                                                           (float)event.AccelerometerEvent.Y);
-                device->updateAxisX(device->getOrientation() * ORIENTATION_MULTIPLIER / factor);
+                                                           (float)event.AccelerometerEvent.Y,
+                                                           (float)event.AccelerometerEvent.Z);
+                device->updateTiltAxisX(device->getSteerOrientation() * ORIENTATION_MULTIPLIER / factor);
             }
             else
             {
-                device->updateAxisX(float(event.AccelerometerEvent.Y) / factor);
+                device->updateTiltAxisX(float(event.AccelerometerEvent.Y) / factor);
             }
         }
     }
@@ -1280,8 +1281,10 @@ EventPropagation InputManager::input(const SEvent& event)
 
             float factor = UserConfigParams::m_multitouch_tilt_factor;
             factor = std::max(factor, 0.1f);
-            device->updateOrientationFromGyroscope((float)event.GyroscopeEvent.Z);
-            device->updateAxisX(device->getOrientation() * ORIENTATION_MULTIPLIER / factor);
+            device->updateOrientationFromGyroscope((float)event.GyroscopeEvent.X,
+                                                   (float)event.GyroscopeEvent.Y,
+                                                   (float)event.GyroscopeEvent.Z);
+            device->updateTiltAxisX(device->getSteerOrientation() * ORIENTATION_MULTIPLIER / factor);
         }
     }
 

@@ -133,6 +133,34 @@ export function normalize_gyroscope_sample({alpha, beta, gamma, is_chromium = fa
   return {x, y, z};
 }
 
+export function orient_gyroscope_sample({x = 0, y = 0, z, angle = 90} = {}) {
+  if (typeof z !== "number" || !Number.isFinite(z)) {
+    return null;
+  }
+  let gx = typeof x === "number" && Number.isFinite(x) ? x : 0;
+  let gy = typeof y === "number" && Number.isFinite(y) ? y : 0;
+  let norm_angle = ((Math.round(angle) % 360) + 360) % 360;
+
+  let out_x = gx;
+  let out_y = gy;
+  if (norm_angle === 270) {
+    // Flipped landscape: screen +X points opposite to angle=90 while +Z
+    // (out of screen) keeps the same sign, so negate X to match the
+    // normalized accelerometer frame.
+    out_x = -gx;
+    out_y = -gy;
+  }
+  else if (norm_angle === 0) {
+    out_x = -gy;
+    out_y = gx;
+  }
+  else if (norm_angle === 180) {
+    out_x = gy;
+    out_y = -gx;
+  }
+  return {x: out_x, y: out_y, z};
+}
+
 function round2(v) {
   return typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : null;
 }
@@ -341,23 +369,30 @@ export function create_motion_sensor_bridge({
   }
 
   function push_gyro_rad_sample(gx, gy, gz) {
-    if (typeof gz !== "number" || !Number.isFinite(gz)) return;
-    let x = typeof gx === "number" && Number.isFinite(gx) ? gx : 0;
-    let y = typeof gy === "number" && Number.isFinite(gy) ? gy : 0;
+    let sample = orient_gyroscope_sample({
+      x: gx,
+      y: gy,
+      z: gz,
+      angle: get_screen_orientation_angle(scope),
+    });
+    if (!sample) return;
+    let x = sample.x;
+    let y = sample.y;
+    let z = sample.z;
     gyro_available = true;
     if (gyro_active) {
       pending_gyro_count += 1;
       pending_gx_sum += x;
       pending_gy_sum += y;
-      pending_gz_sum += gz;
+      pending_gz_sum += z;
       stats_gyro_samples += 1;
-      if (Math.abs(gz) > stats_max_abs_gz) {
-        stats_max_abs_gz = Math.abs(gz);
+      if (Math.abs(z) > stats_max_abs_gz) {
+        stats_max_abs_gz = Math.abs(z);
       }
       stats_last_gyro = {
         x: round2(x),
         y: round2(y),
-        z: round2(gz),
+        z: round2(z),
       };
     }
   }

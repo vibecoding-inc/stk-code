@@ -9,6 +9,7 @@ import {
   get_screen_orientation_angle,
   normalize_accelerometer_sample,
   normalize_gyroscope_sample,
+  orient_gyroscope_sample,
 } from "../motion-sensors.js";
 
 function make_scope(overrides = {}) {
@@ -117,6 +118,19 @@ test("normalize_gyroscope_sample handles both W3C spec (iOS/Firefox) and Chromiu
   assert.ok(Math.abs(chromium.y - Math.PI) < 1e-6);
   assert.ok(Math.abs(chromium.z - (-Math.PI / 2)) < 1e-6);
   assert.equal(normalize_gyroscope_sample({alpha: 10, beta: 20, gamma: null, is_chromium: true}), null);
+});
+
+test("orient_gyroscope_sample aligns gyro X/Y with landscape-primary and landscape-secondary", () => {
+  assert.deepEqual(
+    orient_gyroscope_sample({x: 1.2, y: -0.4, z: 0.8, angle: 90}),
+    {x: 1.2, y: -0.4, z: 0.8}
+  );
+  // Flipped landscape (270) negates X and Y while preserving Z (screen normal).
+  assert.deepEqual(
+    orient_gyroscope_sample({x: 1.2, y: -0.4, z: 0.8, angle: 270}),
+    {x: -1.2, y: 0.4, z: 0.8}
+  );
+  assert.equal(orient_gyroscope_sample({x: 1, y: 2, z: null, angle: 90}), null);
 });
 
 test("bridge stays unavailable on desktop even if probe reports values", () => {

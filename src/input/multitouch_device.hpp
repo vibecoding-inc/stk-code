@@ -95,6 +95,12 @@ private:
     float m_sensitivity_y;
 
     float m_orientation;
+    float m_neutral_orientation;
+    float m_accel_x;
+    float m_accel_z;
+    float m_steer_indicator;
+    bool m_orientation_initialized;
+    bool m_needs_recenter;
     uint64_t m_gyro_time;
 
     /** Pointer to the irrlicht device */
@@ -103,11 +109,13 @@ private:
     float getSteeringFactor(float value, float sensitivity);
     void handleControls(MultitouchButton* button);
     bool isGameRunning();
+    bool isAutoAccelMode() const;
 
     std::map<unsigned, std::vector<MultitouchButton*> > m_affected_linked_buttons;
     std::array<bool, NUMBER_OF_MULTI_TOUCHES> m_steering_touches;
     bool m_auto_accel_active;
     bool m_arcade_braking;
+    bool m_tilt_braking;
 
 public:
     /** The array that contains data for all multitouch input events */
@@ -145,10 +153,14 @@ public:
     bool isGyroscopeActive();
 
     void updateAxisX(float value);
+    void updateTiltAxisX(float value);
     void updateAxisY(float value);
     float getOrientation();
-    void updateOrientationFromAccelerometer(float x, float y);
-    void updateOrientationFromGyroscope(float z);
+    float getSteerOrientation() const;
+    float getSteerIndicator() const { return m_steer_indicator; }
+    void recenterOrientation();
+    void updateOrientationFromAccelerometer(float x, float y, float z = 0.0f);
+    void updateOrientationFromGyroscope(float x, float y, float z);
     void updateDeviceState(unsigned int event_id);
     void updateAutoAcceleration();
     void updateController();

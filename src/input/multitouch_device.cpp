@@ -17,6 +17,7 @@
 //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <cassert>
+#include <cmath>
 #include <algorithm>
 
 #include "config/user_config.hpp"
@@ -44,7 +45,16 @@ MultitouchDevice::MultitouchDevice()
     m_irrlicht_device = irr_driver->getDevice();
     m_auto_accel_active = false;
     m_arcade_braking = false;
+    m_tilt_braking = false;
     m_steering_touches.fill(false);
+    m_orientation = 0.0f;
+    m_neutral_orientation = 0.0f;
+    m_accel_x = 9.81f;
+    m_accel_z = 0.0f;
+    m_steer_indicator = 0.0f;
+    m_orientation_initialized = false;
+    m_needs_recenter = true;
+    m_gyro_time = 0;
 
     reset();
     updateConfigParams();
@@ -200,11 +210,17 @@ void MultitouchDevice::reset()
     }
 
     m_orientation = 0.0f;
+    m_neutral_orientation = 0.0f;
+    m_accel_x = 9.81f;
+    m_accel_z = 0.0f;
+    m_steer_indicator = 0.0f;
+    m_orientation_initialized = false;
+    m_needs_recenter = true;
     m_gyro_time = 0;
     m_affected_linked_buttons.clear();
     m_steering_touches.fill(false);
 
-    if ((m_auto_accel_active || m_arcade_braking) &&
+    if ((m_auto_accel_active || m_arcade_braking || m_tilt_braking) &&
         m_controller != NULL &&
         !RaceManager::get()->isWatchingReplay())
     {
@@ -215,6 +231,7 @@ void MultitouchDevice::reset()
     }
     m_auto_accel_active = false;
     m_arcade_braking = false;
+    m_tilt_braking = false;
 } // reset
 
 // ----------------------------------------------------------------------------
@@ -463,8 +480,7 @@ void MultitouchDevice::updateDeviceState(unsigned int event_id)
         }
     }
 
-    const bool is_arcade =
-        (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE);
+    const bool auto_accel_mode = isAutoAccelMode();
     const bool is_start_phase =
         (World::getWorld() != NULL && World::getWorld()->isStartPhase());
 
@@ -475,7 +491,7 @@ void MultitouchDevice::updateDeviceState(unsigned int event_id)
         if (left_btn != NULL && right_btn != NULL &&
             (button->type == BUTTON_LEFT || button->type == BUTTON_RIGHT))
             continue;
-        if (is_arcade && button->type == BUTTON_UP && !is_start_phase)
+        if (auto_accel_mode && button->type == BUTTON_UP && !is_start_phase)
         {
             // Countdown-only start-boost button: clear visual state on release
             // without interrupting race auto-acceleration.
@@ -617,6 +633,41 @@ void MultitouchDevice::updateAxisX(float value)
 
 // ----------------------------------------------------------------------------
 
+void MultitouchDevice::updateTiltAxisX(float value)
+{
+    if (m_controller == NULL)
+        return;
+
+    // Gentle non-linear response curve: fine stability near straight-ahead,
+    // snappy full lock around ~30 deg of tilt without wrist strain.
+    const float TILT_CURVE_EXPONENT = 1.4f;
+
+    if (value < -m_deadzone)
+    {
+        float linear = getSteeringFactor(std::abs(value), m_sensitivity_x);
+        float factor = powf(std::max(0.0f, std::min(1.0f, linear)), TILT_CURVE_EXPONENT);
+        m_steer_indicator = -factor;
+        m_controller->action(PA_STEER_RIGHT, 0);
+        m_controller->action(PA_STEER_LEFT, int(factor * Input::MAX_VALUE));
+    }
+    else if (value > m_deadzone)
+    {
+        float linear = getSteeringFactor(std::abs(value), m_sensitivity_x);
+        float factor = powf(std::max(0.0f, std::min(1.0f, linear)), TILT_CURVE_EXPONENT);
+        m_steer_indicator = factor;
+        m_controller->action(PA_STEER_LEFT, 0);
+        m_controller->action(PA_STEER_RIGHT, int(factor * Input::MAX_VALUE));
+    }
+    else
+    {
+        m_steer_indicator = 0.0f;
+        m_controller->action(PA_STEER_LEFT, 0);
+        m_controller->action(PA_STEER_RIGHT, 0);
+    }
+}
+
+// ----------------------------------------------------------------------------
+
 void MultitouchDevice::updateAxisY(float value)
 {
     if (m_controller == NULL)
@@ -644,8 +695,7 @@ void MultitouchDevice::updateAxisY(float value)
 
 // ----------------------------------------------------------------------------
 
-/** Returns device orientation Z angle, in radians, where 0 is landscape 
- *  orientation parallel to the floor.
+/** Returns device orientation roll angle in radians, where 0 is level.
  */
 float MultitouchDevice::getOrientation()
 {
@@ -654,24 +704,60 @@ float MultitouchDevice::getOrientation()
 
 // ----------------------------------------------------------------------------
 
-/** Update device orientation from the accelerometer measurements.
- *  Accelerometer is shaky, so it adjusts the orientation angle slowly.
- *  \param x Accelerometer X axis
- *  \param y Accelerometer Y axis
+/** Returns effective steering angle relative to the calibrated neutral grip.
  */
-void MultitouchDevice::updateOrientationFromAccelerometer(float x, float y)
+float MultitouchDevice::getSteerOrientation() const
 {
-    const float ACCEL_DISCARD_THRESHOLD = 4.0f;
-    const float ACCEL_MULTIPLIER = 0.05f; // Slowly adjust the angle over time, 
-                                          // this prevents shaking
-    const float ACCEL_CHANGE_THRESHOLD = 0.01f; // ~0.5 degrees
+    return m_orientation - m_neutral_orientation;
+}
 
-    // The device is flat on the table, cannot reliably determine the 
-    // orientation
-    if (fabsf(x) + fabsf(y) < ACCEL_DISCARD_THRESHOLD)
+// ----------------------------------------------------------------------------
+
+/** Captures the current resting tilt (clamped to +/-20 deg) as straight ahead.
+ */
+void MultitouchDevice::recenterOrientation()
+{
+    const float MAX_NEUTRAL_OFFSET = 0.35f; // ~20 degrees
+    m_neutral_orientation = std::max(-MAX_NEUTRAL_OFFSET,
+        std::min(MAX_NEUTRAL_OFFSET, m_orientation));
+    m_needs_recenter = false;
+}
+
+// ----------------------------------------------------------------------------
+
+/** Update device orientation from the accelerometer measurements.
+ *  Uses atan2(y, hypot(x, z)) so roll stays accurate even when the phone is
+ *  pitched back (e.g. resting on a desk, couch, or lying down).
+ *  \param x Accelerometer X axis (normalized non-negative)
+ *  \param y Accelerometer Y axis (positive = steer right)
+ *  \param z Accelerometer Z axis (screen normal)
+ */
+void MultitouchDevice::updateOrientationFromAccelerometer(float x, float y, float z)
+{
+    const float MIN_GRAVITY_MAG = 4.0f;
+    const float MAX_GRAVITY_MAG = 18.0f;
+    const float MIN_XZ_PROJECTION = 1.0f;
+    const float ACCEL_MULTIPLIER = 0.05f;
+    const float ACCEL_CHANGE_THRESHOLD = 0.015f; // ~0.85 degrees
+
+    const float xz = hypotf(x, z);
+    const float mag = hypotf(xz, y);
+    if (mag < MIN_GRAVITY_MAG || mag > MAX_GRAVITY_MAG || xz < MIN_XZ_PROJECTION)
         return;
 
-    float angle = atan2f(y, x);
+    // Smooth gravity pitch vector for 3D gyroscope projection
+    if (!m_orientation_initialized)
+    {
+        m_accel_x = x;
+        m_accel_z = z;
+    }
+    else
+    {
+        m_accel_x = 0.8f * m_accel_x + 0.2f * x;
+        m_accel_z = 0.8f * m_accel_z + 0.2f * z;
+    }
+
+    float angle = atan2f(y, xz);
     if (angle > (M_PI / 2.0))
     {
         angle = (M_PI / 2.0);
@@ -681,8 +767,14 @@ void MultitouchDevice::updateOrientationFromAccelerometer(float x, float y)
         angle = -(M_PI / 2.0);
     }
 
-    float delta = angle - m_orientation;
-    delta *= ACCEL_MULTIPLIER;
+    if (!m_orientation_initialized)
+    {
+        m_orientation = angle;
+        m_orientation_initialized = true;
+        return;
+    }
+
+    float delta = (angle - m_orientation) * ACCEL_MULTIPLIER;
     if (delta > ACCEL_CHANGE_THRESHOLD)
     {
         delta = ACCEL_CHANGE_THRESHOLD;
@@ -693,31 +785,38 @@ void MultitouchDevice::updateOrientationFromAccelerometer(float x, float y)
     }
 
     m_orientation += delta;
-
-    //Log::warn("Accel", "X %03.4f Y %03.4f angle %03.4f delta %03.4f "
-    //          "orientation %03.4f", x, y, angle, delta, m_orientation);
 }
 
 // ----------------------------------------------------------------------------
 
-/** Update device orientation from the gyroscope measurements.
- *  Gyroscope is not shaky and very sensitive, but drifts over time.
- *  \param x Gyroscope Z axis
+/** Update device orientation from 3D gyroscope measurements projected onto the
+ *  gravity-horizontal roll axis: d(phi)/dt = (wx * az - wz * ax) / hypot(ax, az).
+ *  Works seamlessly upright, pitched back on a couch, or lying down.
  */
-void MultitouchDevice::updateOrientationFromGyroscope(float z)
+void MultitouchDevice::updateOrientationFromGyroscope(float x, float y, float z)
 {
+    (void)y;
     const float GYRO_SPEED_THRESHOLD = 0.005f;
 
     uint64_t now = StkTime::getMonoTimeMs();
+    if (m_gyro_time == 0)
+    {
+        m_gyro_time = now;
+        return;
+    }
     uint64_t delta = now - m_gyro_time;
     m_gyro_time = now;
     float timedelta = (float)delta / 1000.f;
-    if (timedelta > 0.5f)
+    // Skip stale gaps (e.g. after pause/backgrounding) instead of integrating a jump
+    if (timedelta <= 0.0f || timedelta > 0.2f)
     {
-        timedelta = 0.1f;
+        return;
     }
 
-    float angular_speed = -z;
+    const float xz = hypotf(m_accel_x, m_accel_z);
+    float angular_speed = (xz > 1.0f)
+        ? ((x * m_accel_z - z * m_accel_x) / xz)
+        : -z;
 
     if (fabsf(angular_speed) < GYRO_SPEED_THRESHOLD)
     {
@@ -733,10 +832,6 @@ void MultitouchDevice::updateOrientationFromGyroscope(float z)
     {
         m_orientation = -(M_PI / 2.0);
     }
-
-    //Log::warn("Gyro", "Z %03.4f angular_speed %03.4f delta %03.4f "
-    //          "orientation %03.4f", z, angular_speed, 
-    //          angular_speed * timedelta, m_orientation);
 }
 
 // ----------------------------------------------------------------------------
@@ -765,6 +860,22 @@ void MultitouchDevice::handleControls(MultitouchButton* button)
         else if (button->type == MultitouchButtonType::BUTTON_UP_DOWN)
         {
             updateAxisY(button->axis_y);
+        }
+        else if (button->type == MultitouchButtonType::BUTTON_DOWN &&
+                 isAutoAccelMode())
+        {
+            m_tilt_braking = button->pressed;
+            if (m_tilt_braking)
+            {
+                m_controller->action(PA_ACCEL, 0);
+                m_controller->action(PA_BRAKE, Input::MAX_VALUE);
+            }
+            else
+            {
+                m_controller->action(PA_BRAKE, 0);
+                if (m_auto_accel_active)
+                    m_controller->action(PA_ACCEL, Input::MAX_VALUE);
+            }
         }
         else if (button->action != PA_BEFORE_FIRST)
         {
@@ -820,20 +931,41 @@ void MultitouchDevice::updateController()
 
 // ----------------------------------------------------------------------------
 
+bool MultitouchDevice::isAutoAccelMode() const
+{
+    return UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE ||
+           UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE ||
+           UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER;
+}
+
+// ----------------------------------------------------------------------------
+
 void MultitouchDevice::updateAutoAcceleration()
 {
-    const bool should_auto_accel =
-        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE &&
+    const bool is_tilt_mode =
+        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE ||
+        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER;
+
+    const bool active_race =
         isGameRunning() &&
         m_controller != NULL &&
         !RaceManager::get()->isWatchingReplay() &&
         World::getWorld() != NULL &&
         World::getWorld()->isActiveRacePhase();
 
+    // Auto-calibrate resting grip once when the race actually goes live so
+    // players holding the phone slightly angled during countdown start straight.
+    if (is_tilt_mode && active_race && m_needs_recenter && m_orientation_initialized)
+    {
+        recenterOrientation();
+    }
+
+    const bool should_auto_accel = isAutoAccelMode() && active_race;
+
     if (should_auto_accel)
     {
         m_auto_accel_active = true;
-        if (!m_arcade_braking)
+        if (!m_arcade_braking && !m_tilt_braking)
         {
             m_controller->action(PA_BRAKE, 0);
             m_controller->action(PA_ACCEL, Input::MAX_VALUE);
@@ -843,6 +975,7 @@ void MultitouchDevice::updateAutoAcceleration()
     {
         m_auto_accel_active = false;
         m_arcade_braking = false;
+        m_tilt_braking = false;
         if (m_controller != NULL && !RaceManager::get()->isWatchingReplay())
         {
             m_controller->action(PA_ACCEL, 0);
