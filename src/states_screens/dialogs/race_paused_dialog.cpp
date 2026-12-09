@@ -360,17 +360,19 @@ GUIEngine::EventPropagation
             bool accelerometer_available = irrlicht_device->isAccelerometerAvailable();
             bool gyroscope_available = irrlicht_device->isGyroscopeAvailable() && accelerometer_available;
     
-            if (m_touch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
+            if (m_touch_controls == MULTITOUCH_CONTROLS_ARCADE)
+            {
+                m_touch_controls = gyroscope_available
+                    ? MULTITOUCH_CONTROLS_GYROSCOPE
+                    : MULTITOUCH_CONTROLS_STEERING_WHEEL;
+            }
+            else if (m_touch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
             {
                 m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            }
-            else if (gyroscope_available)
-            {
-                m_touch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
             }
             else
             {
-                m_touch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+                m_touch_controls = MULTITOUCH_CONTROLS_ARCADE;
             }
             
             updateTouchDeviceIcon();
@@ -606,8 +608,6 @@ void RacePausedDialog::beforeAddingWidgets()
     
     IrrlichtDevice* irrlicht_device = irr_driver->getDevice();
     assert(irrlicht_device != NULL);
-    bool gyroscope_available = irrlicht_device->isGyroscopeAvailable() &&
-        irrlicht_device->isAccelerometerAvailable();
     bool is_spectator = false;
     if (auto cl = LobbyProtocol::get<ClientLobby>())
         is_spectator = cl->isSpectator();
@@ -616,7 +616,7 @@ void RacePausedDialog::beforeAddingWidgets()
 
     GUIEngine::RibbonWidget* backbtn_ribbon =
                         getWidget<GUIEngine::RibbonWidget>("backbtnribbon");
-    if (!has_multitouch_gui || !gyroscope_available)
+    if (!has_multitouch_gui)
     {
         if (backbtn_ribbon && backbtn_ribbon->findWidgetNamed("touch_device"))
             backbtn_ribbon->removeChildNamed("touch_device");
@@ -698,6 +698,11 @@ void RacePausedDialog::updateTouchDeviceIcon()
         widget->setLabel(_("Gyroscope"));
         widget->setImage(irr_driver->getTexture(FileManager::GUI_ICON, 
                                                 "android/gyroscope_icon.png"));
+        break;
+    case MULTITOUCH_CONTROLS_ARCADE:
+        widget->setLabel(_("Arcade"));
+        widget->setImage(irr_driver->getTexture(FileManager::GUI_ICON,
+                                                "gamepad.png"));
         break;
     default:
         break;

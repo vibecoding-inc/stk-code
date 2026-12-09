@@ -207,6 +207,10 @@ test("needs_ios_motion_permission only triggers on mobile when gyroscope mode is
     true
   );
   assert.equal(
+    needs_ios_motion_permission({is_mobile: true, mobile_steer_mode: "arcade", global_scope: ios_scope}),
+    false
+  );
+  assert.equal(
     needs_ios_motion_permission({is_mobile: true, mobile_steer_mode: "wheel", global_scope: ios_scope}),
     false
   );

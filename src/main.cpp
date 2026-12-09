@@ -1935,7 +1935,12 @@ void initRest()
 
         UserConfigParams::m_multitouch_draw_gui = true;
 
-        if (saved_mode == MULTITOUCH_CONTROLS_GYROSCOPE && gyro_available)
+        if (saved_mode == MULTITOUCH_CONTROLS_ARCADE)
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_ARCADE;
+            Log::info("main", "Restored mobile arcade controls from localStorage.");
+        }
+        else if (saved_mode == MULTITOUCH_CONTROLS_GYROSCOPE && gyro_available)
         {
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_GYROSCOPE;
             Log::info("main", "Restored mobile gyroscope controls from localStorage.");
@@ -1945,12 +1950,10 @@ void initRest()
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
             Log::info("main", "Restored mobile steering wheel controls from localStorage.");
         }
-        else if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_UNDEFINED ||
-                 UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER ||
-                 (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE && !gyro_available))
+        else
         {
-            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-            Log::info("main", "Mobile touch controls initialized to steering wheel "
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_ARCADE;
+            Log::info("main", "Mobile touch controls initialized to arcade buttons "
                       "(gyro_available=%d).", gyro_available ? 1 : 0);
         }
     }

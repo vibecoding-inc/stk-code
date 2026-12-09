@@ -264,6 +264,16 @@ void InputManager::update(float dt)
     for (auto& controller : m_sdl_controller)
         controller.second->checkPowerLevel();
 #endif
+
+    if (m_device_manager)
+    {
+        MultitouchDevice* mt = m_device_manager->getMultitouchDevice();
+        if (mt)
+        {
+            m_device_manager->updateMultitouchDevice();
+            mt->updateAutoAcceleration();
+        }
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -825,7 +835,8 @@ void InputManager::dispatchInput(Input::InputType type, int deviceID,
                     World::getWorld() && World::getWorld()->getRaceGUI() &&
                     World::getWorld()->getRaceGUI()->getMultitouchGUI() &&
                     !World::getWorld()->getRaceGUI()->getMultitouchGUI()->isSpectatorMode() &&
-                    UserConfigParams::m_multitouch_controls != MULTITOUCH_CONTROLS_STEERING_WHEEL)
+                    UserConfigParams::m_multitouch_controls != MULTITOUCH_CONTROLS_STEERING_WHEEL &&
+                    UserConfigParams::m_multitouch_controls != MULTITOUCH_CONTROLS_ARCADE)
                 {
                     // Disable accelerometer or gyroscope control if gamepad events trigger, see #4705
                     UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;

@@ -20,6 +20,7 @@
 using namespace irr;
 
 #include <algorithm>
+#include <cmath>
 
 #include "config/user_config.hpp"
 #include "graphics/camera/camera.hpp"
@@ -33,6 +34,7 @@ using namespace irr;
 #include "items/powerup.hpp"
 #include "karts/abstract_kart.hpp"
 #include "karts/controller/kart_control.hpp"
+#include "modes/world.hpp"
 #include "network/protocols/client_lobby.hpp"
 #include "race/race_manager.hpp"
 #include "states_screens/race_gui_base.hpp"
@@ -209,10 +211,14 @@ void RaceGUIMultitouch::createRaceGUI()
     }
 
     const float scale = UserConfigParams::m_multitouch_scale;
+    const bool use_arcade =
+        (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE);
 
-    int w = irr_driver->getActualScreenSize().Width;
-    if (w - irr_driver->getDevice()->getRightPadding() > 0)
-        w -= irr_driver->getDevice()->getRightPadding();
+    const int full_w = irr_driver->getActualScreenSize().Width;
+    const int right_padding = std::max(0, (int)irr_driver->getDevice()->getRightPadding());
+    int w = full_w;
+    if (w - right_padding > 0)
+        w -= right_padding;
 
     const int h = irr_driver->getActualScreenSize().Height;
     const int top_padding = std::max(0, (int)irr_driver->getDevice()->getTopPadding());
@@ -232,6 +238,160 @@ void RaceGUIMultitouch::createRaceGUI()
     float left_padding = 0.0f;
     if (irr_driver->getDevice()->getLeftPadding() > 0)
         left_padding = irr_driver->getDevice()->getLeftPadding();
+
+    if (use_arcade)
+    {
+        const float usable_w = (float)std::max(1, w - (int)left_padding);
+        const float edge_margin = 0.45f * margin;
+        const float gap = 0.55f * margin;
+
+        // Large side-by-side steering pads with zero dead gap between them
+        const float steer_w = std::min(0.20f * h * scale, usable_w * 0.21f);
+        const float steer_h = std::min(0.22f * h * scale, (float)h_bottom * 0.36f);
+        const float steer_y = h_bottom - edge_margin - steer_h;
+
+        // Ergonomic right-hand L-arc: large Drift at corner, Nitro above,
+        // Fire/Zipper beside Drift.
+        const float drift_size = std::min(btn_size * 1.35f, usable_w * 0.16f);
+        const float action_size = std::min(btn_size * 1.15f, usable_w * 0.14f);
+
+        float left_x = left_padding + edge_margin;
+        float right_x = left_x + steer_w;
+        float drift_x = w - margin - drift_size;
+        float drift_y = h_bottom - edge_margin - drift_size;
+        float nitro_x = w - margin - action_size;
+        float nitro_y = drift_y - gap - action_size;
+        float fire_x = drift_x - gap - action_size;
+        float fire_y = h_bottom - edge_margin - action_size;
+
+        if (UserConfigParams::m_multitouch_inverted)
+        {
+            left_x = w - edge_margin - 2.0f * steer_w;
+            right_x = left_x + steer_w;
+            drift_x = left_padding + margin;
+            nitro_x = left_padding + margin;
+            fire_x = drift_x + drift_size + gap;
+        }
+
+        const int hit_pad_y = (int)(steer_h * 0.30f);
+        const int hit_pad_outer = (int)(steer_w * 0.25f);
+        const int steer_hit_top = std::max(0, (int)steer_y - hit_pad_y);
+        const int steer_hit_h = std::max(1, h - steer_hit_top);
+        const int split_x = (int)right_x;
+
+        m_device->addButton(BUTTON_LEFT,
+                            int(left_x), int(steer_y),
+                            int(steer_w), int(steer_h));
+        if (!UserConfigParams::m_multitouch_inverted)
+        {
+            m_device->setLastButtonHitbox(0, steer_hit_top,
+                                          std::max(1, split_x), steer_hit_h);
+        }
+        else
+        {
+            const int hit_left = std::max(0, (int)left_x - hit_pad_outer);
+            m_device->setLastButtonHitbox(hit_left, steer_hit_top,
+                                          std::max(1, split_x - hit_left),
+                                          steer_hit_h);
+        }
+
+        m_device->addButton(BUTTON_RIGHT,
+                            int(right_x), int(steer_y),
+                            int(steer_w), int(steer_h));
+        if (!UserConfigParams::m_multitouch_inverted)
+        {
+            const int hit_right = std::min(full_w, (int)(right_x + steer_w) + hit_pad_outer);
+            m_device->setLastButtonHitbox(split_x, steer_hit_top,
+                                          std::max(1, hit_right - split_x),
+                                          steer_hit_h);
+        }
+        else
+        {
+            m_device->setLastButtonHitbox(split_x, steer_hit_top,
+                                          std::max(1, full_w - split_x),
+                                          steer_hit_h);
+        }
+
+        // Countdown-only startup boost button in lower-center
+        const float boost_size = std::min(btn_size * 1.30f, usable_w * 0.16f);
+        const float boost_x = left_padding + (usable_w - boost_size) * 0.5f;
+        const float boost_y = h_bottom - edge_margin - boost_size;
+        const int boost_pad = (int)(boost_size * 0.25f);
+        m_device->addButton(BUTTON_UP,
+                            int(boost_x), int(boost_y),
+                            int(boost_size), int(boost_size));
+        m_device->setLastButtonHitbox(std::max(0, int(boost_x) - boost_pad),
+                                      std::max(0, int(boost_y) - boost_pad),
+                                      int(boost_size) + 2 * boost_pad,
+                                      int(boost_size) + 2 * boost_pad);
+
+        // Top bar: Pause, Rescue, and Look Back (out of thumb zone)
+        const float top_x = std::max(margin_top, left_padding + margin_small);
+        m_device->addButton(BUTTON_ESCAPE,
+                            int(top_x), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+        m_device->addButton(BUTTON_RESCUE,
+                            int(top_x + col_small_size), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+        m_device->addButton(BUTTON_LOOK_BACKWARDS,
+                            int(top_x + 2 * col_small_size), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+
+        // Right-hand (or inverted left-hand) action cluster with generous,
+        // non-overlapping hitboxes meeting seamlessly at the gaps.
+        const int action_pad = (int)(gap * 0.5f);
+        const int mid_y = (int)(nitro_y + action_size + gap * 0.5f);
+        const int mid_x = !UserConfigParams::m_multitouch_inverted
+            ? (int)(fire_x + action_size + gap * 0.5f)
+            : (int)(drift_x + drift_size + gap * 0.5f);
+
+        m_device->addButton(BUTTON_NITRO,
+                            int(nitro_x), int(nitro_y),
+                            int(action_size), int(action_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted
+                ? std::max(0, int(nitro_x) - action_pad)
+                : 0;
+            const int hy = std::max(0, int(nitro_y) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted
+                ? full_w
+                : std::min(full_w, int(nitro_x + action_size) + action_pad);
+            m_device->setLastButtonHitbox(hx, hy,
+                                          std::max(1, hr - hx),
+                                          std::max(1, mid_y - hy));
+        }
+
+        m_device->addButton(BUTTON_SKIDDING,
+                            int(drift_x), int(drift_y),
+                            int(drift_size), int(drift_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted ? mid_x : 0;
+            const int hr = !UserConfigParams::m_multitouch_inverted ? full_w : mid_x;
+            m_device->setLastButtonHitbox(hx, mid_y,
+                                          std::max(1, hr - hx),
+                                          std::max(1, h - mid_y));
+        }
+
+        m_device->addButton(BUTTON_FIRE,
+                            int(fire_x), int(fire_y),
+                            int(action_size), int(action_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted
+                ? std::max(0, int(fire_x) - action_pad)
+                : mid_x;
+            const int hy = std::max(0, int(fire_y) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted
+                ? mid_x
+                : std::min(full_w, int(fire_x + action_size) + action_pad);
+            m_device->setLastButtonHitbox(hx, hy,
+                                          std::max(1, hr - hx),
+                                          std::max(1, h - hy));
+        }
+
+        m_height = (unsigned int)std::max(0, h - int(nitro_y)) +
+                   (unsigned int)(margin * 0.5f);
+        return;
+    }
 
     float first_column_x = w - 2 * col_size;
     float second_column_x = w - 1 * col_size;
@@ -456,7 +616,7 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
 
             // draw2DImage(btn_texture, pos2, coords, NULL, NULL, true);
         }
-        if (button->type == MultitouchButtonType::BUTTON_UP_DOWN)
+        else if (button->type == MultitouchButtonType::BUTTON_UP_DOWN)
         {
             video::ITexture* btn_texture = m_accelerator_tex;
             core::rect<s32> coords(pos_zero, btn_texture->getSize());
@@ -482,6 +642,53 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
                 core::rect<s32> handle_coords(pos_zero, m_accelerator_handle_tex->getSize());
                 draw2DImage(m_accelerator_handle_tex, handle_pos, handle_coords, NULL, NULL, true);
             }
+        }
+        else if (button->type == MultitouchButtonType::BUTTON_LEFT ||
+                 button->type == MultitouchButtonType::BUTTON_RIGHT)
+        {
+            video::ITexture* btn_bg = button->pressed ?
+                m_bg_button_focus_tex : m_bg_button_tex;
+            core::rect<s32> coords_bg(pos_zero, btn_bg->getSize());
+            core::rect<s32> pad_bg((int)(button->x - button->width * 0.06f),
+                                   (int)(button->y - button->height * 0.06f),
+                                   (int)(button->x + button->width * 1.06f),
+                                   (int)(button->y + button->height * 1.06f));
+            draw2DImage(btn_bg, pad_bg, coords_bg, NULL, NULL, true);
+
+            const int icon_side = (int)(std::min(button->width, button->height) * 0.72f);
+            const int cx = button->x + button->width / 2;
+            const int cy = button->y + button->height / 2;
+            core::rect<s32> icon_pos(cx - icon_side / 2, cy - icon_side / 2,
+                                     cx + icon_side / 2, cy + icon_side / 2);
+            core::rect<s32> icon_coords(pos_zero, m_up_tex->getSize());
+            const float rot = (button->type == MultitouchButtonType::BUTTON_LEFT)
+                ? -float(M_PI * 0.5)
+                :  float(M_PI * 0.5);
+            video::SColor tint(button->pressed ? 255 : 210, 255, 255, 255);
+            draw2DImageRotationColor(m_up_tex, icon_pos, icon_coords, NULL, rot, tint);
+        }
+        else if (button->type == MultitouchButtonType::BUTTON_UP)
+        {
+            // Countdown-only startup boost button in Arcade mode
+            World* world = World::getWorld();
+            if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE &&
+                (!world || !world->isStartPhase()))
+            {
+                continue;
+            }
+            const bool is_set_phase =
+                (world && world->getPhase() == WorldStatus::SET_PHASE);
+            video::ITexture* btn_bg = (button->pressed || is_set_phase) ?
+                m_bg_button_focus_tex : m_bg_button_tex;
+            core::rect<s32> coords_bg(pos_zero, btn_bg->getSize());
+            draw2DImage(btn_bg, btn_pos_bg, coords_bg, NULL, NULL, true);
+
+            core::rect<s32> icon_coords(pos_zero, m_up_tex->getSize());
+            video::SColor tint = button->pressed
+                ? video::SColor(255, 255, 255, 160)
+                : (is_set_phase ? video::SColor(255, 255, 235, 110)
+                                : video::SColor(185, 255, 255, 255));
+            draw2DImageRotationColor(m_up_tex, btn_pos, icon_coords, NULL, 0.0f, tint);
         }
         else
         {

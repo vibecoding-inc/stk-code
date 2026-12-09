@@ -123,6 +123,9 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         assert(buttons_inv != NULL);
         UserConfigParams::m_multitouch_inverted = buttons_inv->getState();
 
+        CheckBoxWidget* arcade = getWidget<CheckBoxWidget>("arcade");
+        assert(arcade != NULL);
+
         CheckBoxWidget* accelerometer = getWidget<CheckBoxWidget>("accelerometer");
         assert(accelerometer != NULL);
 
@@ -130,6 +133,11 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         assert(gyroscope != NULL);
 
         UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+
+        if (arcade->getState())
+        {
+            UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_ARCADE;
+        }
 
         if (accelerometer->getState())
         {
@@ -156,7 +164,8 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
 
         user_config->saveConfig();
 #ifdef __EMSCRIPTEN__
-        if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL ||
+        if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE ||
+            UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL ||
             UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
         {
             EM_ASM({
@@ -180,7 +189,7 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         UserConfigParams::m_multitouch_sensitivity_x.revertToDefaults();
     
 #ifdef __EMSCRIPTEN__
-        UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
+        UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_ARCADE;
         if (StateManager::get()->getGameState() != GUIEngine::INGAME_MENU)
         {
             UserConfigParams::m_multitouch_draw_gui = true;
@@ -200,20 +209,40 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
 
         return GUIEngine::EVENT_BLOCK;
     }
+    else if (eventSource == "arcade")
+    {
+        CheckBoxWidget* arcade = getWidget<CheckBoxWidget>("arcade");
+        assert(arcade != NULL);
+        if (arcade->getState())
+        {
+            CheckBoxWidget* accelerometer = getWidget<CheckBoxWidget>("accelerometer");
+            assert(accelerometer != NULL);
+            accelerometer->setState(false);
+            CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
+            assert(gyroscope != NULL);
+            gyroscope->setState(false);
+        }
+    }
     else if (eventSource == "accelerometer")
     {
+        CheckBoxWidget* arcade = getWidget<CheckBoxWidget>("arcade");
+        assert(arcade != NULL);
+        arcade->setState(false);
         CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
         assert(gyroscope != NULL);
         gyroscope->setState(false);
     }
     else if (eventSource == "gyroscope")
     {
+        CheckBoxWidget* arcade = getWidget<CheckBoxWidget>("arcade");
+        assert(arcade != NULL);
         CheckBoxWidget* accelerometer = getWidget<CheckBoxWidget>("accelerometer");
         assert(accelerometer != NULL);
         CheckBoxWidget* gyroscope = getWidget<CheckBoxWidget>("gyroscope");
         assert(gyroscope != NULL);
         if (gyroscope->getState())
         {
+            arcade->setState(false);
             accelerometer->setState(false);
         }
     }
@@ -251,6 +280,10 @@ void MultitouchSettingsDialog::updateValues()
     CheckBoxWidget* buttons_inv = getWidget<CheckBoxWidget>("buttons_inverted");
     assert(buttons_inv != NULL);
     buttons_inv->setState(UserConfigParams::m_multitouch_inverted);
+
+    CheckBoxWidget* arcade = getWidget<CheckBoxWidget>("arcade");
+    assert(arcade != NULL);
+    arcade->setState(UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE);
 
     CheckBoxWidget* accelerometer = getWidget<CheckBoxWidget>("accelerometer");
     assert(accelerometer != NULL);

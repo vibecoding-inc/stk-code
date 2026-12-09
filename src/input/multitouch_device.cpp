@@ -26,6 +26,8 @@
 #include "graphics/irr_driver.hpp"
 #include "guiengine/modaldialog.hpp"
 #include "guiengine/screen_keyboard.hpp"
+#include "modes/world.hpp"
+#include "race/race_manager.hpp"
 
 #include <IrrlichtDevice.h>
 
@@ -40,6 +42,9 @@ MultitouchDevice::MultitouchDevice()
     m_player        = NULL;
     m_controller    = NULL;
     m_irrlicht_device = irr_driver->getDevice();
+    m_auto_accel_active = false;
+    m_arcade_braking = false;
+    m_steering_touches.fill(false);
 
     reset();
     updateConfigParams();
@@ -95,6 +100,10 @@ void MultitouchDevice::addButton(MultitouchButtonType type, int x, int y,
     button->y = y;
     button->width = width;
     button->height = height;
+    button->hit_x = x;
+    button->hit_y = y;
+    button->hit_width = width;
+    button->hit_height = height;
     button->axis_x = 0.0f;
     button->axis_y = 0.0f;
     button->id = m_buttons.size();
@@ -141,6 +150,22 @@ void MultitouchDevice::addButton(MultitouchButtonType type, int x, int y,
 } // addButton
 
 // ----------------------------------------------------------------------------
+/** Expands or overrides the touch hitbox of the most recently added button
+ *  without changing its drawn rectangle.
+ */
+void MultitouchDevice::setLastButtonHitbox(int x, int y, int width, int height)
+{
+    if (m_buttons.empty() || width <= 0 || height <= 0)
+        return;
+
+    MultitouchButton* button = m_buttons.back();
+    button->hit_x = x;
+    button->hit_y = y;
+    button->hit_width = width;
+    button->hit_height = height;
+} // setLastButtonHitbox
+
+// ----------------------------------------------------------------------------
 /** Deletes all previously created buttons
  */
 void MultitouchDevice::clearButtons()
@@ -177,6 +202,19 @@ void MultitouchDevice::reset()
     m_orientation = 0.0f;
     m_gyro_time = 0;
     m_affected_linked_buttons.clear();
+    m_steering_touches.fill(false);
+
+    if ((m_auto_accel_active || m_arcade_braking) &&
+        m_controller != NULL &&
+        !RaceManager::get()->isWatchingReplay())
+    {
+        m_controller->action(PA_ACCEL, 0);
+        m_controller->action(PA_BRAKE, 0);
+        m_controller->action(PA_STEER_LEFT, 0);
+        m_controller->action(PA_STEER_RIGHT, 0);
+    }
+    m_auto_accel_active = false;
+    m_arcade_braking = false;
 } // reset
 
 // ----------------------------------------------------------------------------
@@ -257,9 +295,10 @@ void MultitouchDevice::updateDeviceState(unsigned int event_id)
         {
             if (button == NULL)
                 return false;
-            return event.x >= button->x &&
-                event.x <= button->x + button->width &&
-                event.y >= button->y && event.y <= button->y + button->height;
+            return event.x >= button->hit_x &&
+                event.x <= button->hit_x + button->hit_width &&
+                event.y >= button->hit_y &&
+                event.y <= button->hit_y + button->hit_height;
         };
     auto is_linked_button = [](MultitouchButton* button)->bool
         {
@@ -270,6 +309,90 @@ void MultitouchDevice::updateDeviceState(unsigned int event_id)
         };
 
     const MultitouchEvent& event = m_events[event_id];
+
+    // Arcade sliding steering pair (BUTTON_LEFT + BUTTON_RIGHT):
+    // A finger that starts on either pad stays bound to steering until lifted,
+    // so sliding smoothly left <-> right never drops input or needs lifting.
+    // Pressing both pads simultaneously with two fingers brakes.
+    MultitouchButton* left_btn = NULL;
+    MultitouchButton* right_btn = NULL;
+    for (MultitouchButton* button : m_buttons)
+    {
+        if (button == NULL)
+            continue;
+        if (button->type == BUTTON_LEFT)
+            left_btn = button;
+        else if (button->type == BUTTON_RIGHT)
+            right_btn = button;
+    }
+
+    if (left_btn != NULL && right_btn != NULL)
+    {
+        if (!event.touched)
+        {
+            m_steering_touches[event_id] = false;
+        }
+        else if (!m_steering_touches[event_id] &&
+                 m_affected_linked_buttons.find(event.id) == m_affected_linked_buttons.end() &&
+                 (inside_button(left_btn, event) || inside_button(right_btn, event)))
+        {
+            m_steering_touches[event_id] = true;
+        }
+
+        const bool left_is_on_left = left_btn->x <= right_btn->x;
+        const int split_x = left_is_on_left
+            ? (left_btn->x + left_btn->width + right_btn->x) / 2
+            : (right_btn->x + right_btn->width + left_btn->x) / 2;
+
+        bool left_pressed = false;
+        bool right_pressed = false;
+        for (unsigned int i = 0; i < m_events.size(); i++)
+        {
+            if (!m_steering_touches[i] || !m_events[i].touched)
+                continue;
+            const bool on_left_side = (m_events[i].x < split_x);
+            if (on_left_side == left_is_on_left)
+                left_pressed = true;
+            else
+                right_pressed = true;
+        }
+
+        left_btn->pressed = left_pressed;
+        right_btn->pressed = right_pressed;
+
+        if (isGameRunning() && m_controller != NULL &&
+            !RaceManager::get()->isWatchingReplay())
+        {
+            if (left_pressed && right_pressed)
+            {
+                m_arcade_braking = true;
+                m_controller->action(PA_STEER_LEFT, 0);
+                m_controller->action(PA_STEER_RIGHT, 0);
+                m_controller->action(PA_ACCEL, 0);
+                m_controller->action(PA_BRAKE, Input::MAX_VALUE);
+            }
+            else
+            {
+                if (m_arcade_braking)
+                {
+                    m_arcade_braking = false;
+                    m_controller->action(PA_BRAKE, 0);
+                }
+                m_controller->action(PA_STEER_LEFT,
+                                     left_pressed ? Input::MAX_VALUE : 0);
+                m_controller->action(PA_STEER_RIGHT,
+                                     right_pressed ? Input::MAX_VALUE : 0);
+                if (m_auto_accel_active)
+                {
+                    m_controller->action(PA_ACCEL, Input::MAX_VALUE);
+                }
+            }
+        }
+
+        if (m_steering_touches[event_id])
+            return;
+    }
+
     std::vector<MultitouchButton*> linked_buttons;
     for (MultitouchButton* button : m_buttons)
     {
@@ -340,10 +463,26 @@ void MultitouchDevice::updateDeviceState(unsigned int event_id)
         }
     }
 
+    const bool is_arcade =
+        (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE);
+    const bool is_start_phase =
+        (World::getWorld() != NULL && World::getWorld()->isStartPhase());
+
     for (MultitouchButton* button : m_buttons)
     {
         if (is_linked_button(button))
             continue;
+        if (left_btn != NULL && right_btn != NULL &&
+            (button->type == BUTTON_LEFT || button->type == BUTTON_RIGHT))
+            continue;
+        if (is_arcade && button->type == BUTTON_UP && !is_start_phase)
+        {
+            // Countdown-only start-boost button: clear visual state on release
+            // without interrupting race auto-acceleration.
+            if (button->pressed && (!event.touched || button->event_id == event_id))
+                button->pressed = false;
+            continue;
+        }
         if (pressed_button != NULL && button != pressed_button)
             continue;
 
@@ -486,11 +625,13 @@ void MultitouchDevice::updateAxisY(float value)
     if (value < -m_deadzone)
     {
         float factor = getSteeringFactor(std::abs(value), m_sensitivity_y);
+        m_controller->action(PA_BRAKE, 0);
         m_controller->action(PA_ACCEL, int(factor * Input::MAX_VALUE));
     }
     else if (value > m_deadzone)
     {
         float factor = getSteeringFactor(std::abs(value), m_sensitivity_y);
+        m_controller->action(PA_ACCEL, 0);
         m_controller->action(PA_BRAKE, int(factor * Input::MAX_VALUE));
     }
     else
@@ -675,6 +816,39 @@ void MultitouchDevice::updateController()
     }
 
     m_controller = pk->getController();
+}
+
+// ----------------------------------------------------------------------------
+
+void MultitouchDevice::updateAutoAcceleration()
+{
+    const bool should_auto_accel =
+        UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE &&
+        isGameRunning() &&
+        m_controller != NULL &&
+        !RaceManager::get()->isWatchingReplay() &&
+        World::getWorld() != NULL &&
+        World::getWorld()->isActiveRacePhase();
+
+    if (should_auto_accel)
+    {
+        m_auto_accel_active = true;
+        if (!m_arcade_braking)
+        {
+            m_controller->action(PA_BRAKE, 0);
+            m_controller->action(PA_ACCEL, Input::MAX_VALUE);
+        }
+    }
+    else if (m_auto_accel_active)
+    {
+        m_auto_accel_active = false;
+        m_arcade_braking = false;
+        if (m_controller != NULL && !RaceManager::get()->isWatchingReplay())
+        {
+            m_controller->action(PA_ACCEL, 0);
+            m_controller->action(PA_BRAKE, 0);
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------

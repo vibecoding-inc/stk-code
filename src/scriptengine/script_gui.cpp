@@ -268,7 +268,8 @@ namespace Scripting
         {
             if (UserConfigParams::m_multitouch_draw_gui)
             {
-                if (UserConfigParams::m_multitouch_controls == 1)
+                if (UserConfigParams::m_multitouch_controls == 1 ||
+                    UserConfigParams::m_multitouch_controls == 4)
                     return RGT_STEERING_WHEEL;
                 else if (UserConfigParams::m_multitouch_controls == 2)
                     return RGT_ACCELEROMETER;

@@ -64,6 +64,10 @@ struct MultitouchButton
     int y;
     int width;
     int height;
+    int hit_x;
+    int hit_y;
+    int hit_width;
+    int hit_height;
     float axis_x;
     float axis_y;
     unsigned int id;
@@ -101,6 +105,9 @@ private:
     bool isGameRunning();
 
     std::map<unsigned, std::vector<MultitouchButton*> > m_affected_linked_buttons;
+    std::array<bool, NUMBER_OF_MULTI_TOUCHES> m_steering_touches;
+    bool m_auto_accel_active;
+    bool m_arcade_braking;
 
 public:
     /** The array that contains data for all multitouch input events */
@@ -119,6 +126,7 @@ public:
 
     void addButton(MultitouchButtonType type, int x, int y, int width,
                    int height, void (*callback)(unsigned int, bool) = NULL);
+    void setLastButtonHitbox(int x, int y, int width, int height);
     void clearButtons();
     void reset();
 
@@ -142,6 +150,7 @@ public:
     void updateOrientationFromAccelerometer(float x, float y);
     void updateOrientationFromGyroscope(float z);
     void updateDeviceState(unsigned int event_id);
+    void updateAutoAcceleration();
     void updateController();
     void updateConfigParams();
 

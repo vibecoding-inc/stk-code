@@ -26,6 +26,7 @@ export const CONTROL_MODE_STORAGE_KEY = "stk_mobile_control_mode";
 const MULTITOUCH_CONTROLS_UNDEFINED = 0;
 const MULTITOUCH_CONTROLS_STEERING_WHEEL = 1;
 const MULTITOUCH_CONTROLS_GYROSCOPE = 3;
+const MULTITOUCH_CONTROLS_ARCADE = 4;
 
 export function detect_ios_device(navigator_obj = typeof navigator !== "undefined" ? navigator : null) {
   try {
@@ -216,6 +217,7 @@ export function create_motion_sensor_bridge({
         return MULTITOUCH_CONTROLS_UNDEFINED;
       }
       let raw = store.getItem(CONTROL_MODE_STORAGE_KEY);
+      if (raw === "arcade") return MULTITOUCH_CONTROLS_ARCADE;
       if (raw === "gyroscope") return MULTITOUCH_CONTROLS_GYROSCOPE;
       if (raw === "steering_wheel") return MULTITOUCH_CONTROLS_STEERING_WHEEL;
     }
@@ -228,7 +230,10 @@ export function create_motion_sensor_bridge({
       let store = resolve_storage();
       if (!store || typeof store.setItem !== "function") return false;
       let value = null;
-      if (mode === MULTITOUCH_CONTROLS_GYROSCOPE || mode === "gyroscope") {
+      if (mode === MULTITOUCH_CONTROLS_ARCADE || mode === "arcade") {
+        value = "arcade";
+      }
+      else if (mode === MULTITOUCH_CONTROLS_GYROSCOPE || mode === "gyroscope") {
         value = "gyroscope";
       }
       else if (mode === MULTITOUCH_CONTROLS_STEERING_WHEEL || mode === "steering_wheel") {

@@ -96,7 +96,7 @@ export function resolve_track_backdrop_url(pending_tt, manifest) {
 
 export function needs_ios_motion_permission({
   is_mobile = false,
-  mobile_steer_mode = "wheel",
+  mobile_steer_mode = "arcade",
   global_scope = typeof globalThis !== "undefined" ? globalThis : null,
 } = {}) {
   if (!is_mobile || mobile_steer_mode !== "gyro") return false;

@@ -154,7 +154,7 @@ let tip_index = Math.floor(Math.random() * i18n.getTips().length);
 let saved_toast_timer = null;
 
 let active_desktop_layout = "arrows"; // "wasd" | "arrows"
-let active_mobile_steer = "wheel";    // "wheel" | "gyro"
+let active_mobile_steer = "arcade";   // "arcade" | "wheel" | "gyro"
 let lobby_participants = [];
 let preview_time_trial = null; // early read-only preview from /api/launch-preview
 let preview_resolved = false;
@@ -258,7 +258,15 @@ function sync_saved_control_prefs() {
   try {
     if (globalThis.stkMotionSensors && typeof globalThis.stkMotionSensors.getSavedControlMode === "function") {
       let saved_mode = globalThis.stkMotionSensors.getSavedControlMode();
-      active_mobile_steer = saved_mode === 3 ? "gyro" : "wheel";
+      if (saved_mode === 3) {
+        active_mobile_steer = "gyro";
+      }
+      else if (saved_mode === 1) {
+        active_mobile_steer = "wheel";
+      }
+      else {
+        active_mobile_steer = "arcade";
+      }
     }
   }
   catch {}
@@ -276,15 +284,21 @@ function flash_saved_toast() {
 
 function render_control_switcher_html() {
   if (is_mobile_ui()) {
-    let wheel_active = active_mobile_steer !== "gyro";
+    let arcade_active = active_mobile_steer === "arcade";
+    let wheel_active = active_mobile_steer === "wheel";
+    let gyro_active = active_mobile_steer === "gyro";
     return `
       <span class="switch-prompt">${escape_html(i18n.t("steeringMode"))}</span>
       <div class="stk-mode-switch" role="radiogroup" aria-label="${escape_html(i18n.t("steeringMode"))}">
+        <button type="button" class="stk-mode-opt ${arcade_active ? "is-active" : ""}" data-set-steer="arcade" aria-pressed="${arcade_active}">
+          <img src="/ui/gamepad.png" alt="">
+          <span>${escape_html(i18n.t("arcade"))}</span>
+        </button>
         <button type="button" class="stk-mode-opt ${wheel_active ? "is-active" : ""}" data-set-steer="wheel" aria-pressed="${wheel_active}">
           <img src="/ui/steering_wheel.png" alt="">
           <span>${escape_html(i18n.t("wheel"))}</span>
         </button>
-        <button type="button" class="stk-mode-opt ${!wheel_active ? "is-active" : ""}" data-set-steer="gyro" aria-pressed="${!wheel_active}">
+        <button type="button" class="stk-mode-opt ${gyro_active ? "is-active" : ""}" data-set-steer="gyro" aria-pressed="${gyro_active}">
           <img src="/ui/gyroscope_icon.png" alt="">
           <span>${escape_html(i18n.t("gyro"))}</span>
         </button>
@@ -318,13 +332,23 @@ function render_controls_stage() {
 
   if (mobile) {
     let is_gyro = active_mobile_steer === "gyro";
+    let is_arcade = active_mobile_steer === "arcade";
+    let steer_icon = is_gyro
+      ? "/ui/gyroscope_icon.png"
+      : (is_arcade ? "/ui/gamepad.png" : "/ui/steering_wheel.png");
+    let steer_title = is_gyro
+      ? i18n.t("gyroTitle")
+      : (is_arcade ? i18n.t("arcadeTitle") : i18n.t("wheelTitle"));
+    let steer_desc = is_gyro
+      ? i18n.t("gyroDesc")
+      : (is_arcade ? i18n.t("arcadeDesc") : i18n.t("wheelDesc"));
     controls_body.innerHTML = `
       <div class="mobile-controls-layout">
         <div class="mobile-steer-card">
-          <img src="${is_gyro ? "/ui/gyroscope_icon.png" : "/ui/steering_wheel.png"}" alt="">
+          <img src="${steer_icon}" alt="">
           <div>
-            <div class="mobile-steer-title">${escape_html(is_gyro ? i18n.t("gyroTitle") : i18n.t("wheelTitle"))}</div>
-            <div class="mobile-steer-desc">${escape_html(is_gyro ? i18n.t("gyroDesc") : i18n.t("wheelDesc"))}</div>
+            <div class="mobile-steer-title">${escape_html(steer_title)}</div>
+            <div class="mobile-steer-desc">${escape_html(steer_desc)}</div>
           </div>
         </div>
 
@@ -886,11 +910,12 @@ function handle_set_keyboard_layout(layout_name) {
 }
 
 function handle_set_mobile_steering(steer_name) {
-  let next = steer_name === "gyro" ? "gyro" : "wheel";
+  let next = steer_name === "gyro" ? "gyro" : (steer_name === "wheel" ? "wheel" : "arcade");
   active_mobile_steer = next;
   try {
     if (globalThis.stkMotionSensors && typeof globalThis.stkMotionSensors.setSavedControlMode === "function") {
-      globalThis.stkMotionSensors.setSavedControlMode(next === "gyro" ? 3 : 1);
+      let mode_code = next === "gyro" ? 3 : (next === "wheel" ? 1 : 4);
+      globalThis.stkMotionSensors.setSavedControlMode(mode_code);
     }
   }
   catch {}

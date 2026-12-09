@@ -314,9 +314,13 @@ test("bridge persists steering wheel and gyroscope control mode in localStorage"
   assert.equal(store.get(CONTROL_MODE_STORAGE_KEY), "steering_wheel");
   assert.equal(bridge.getSavedControlMode(), 1);
 
+  assert.equal(bridge.setSavedControlMode(4), true);
+  assert.equal(store.get(CONTROL_MODE_STORAGE_KEY), "arcade");
+  assert.equal(bridge.getSavedControlMode(), 4);
+
   // Invalid / unsupported values (like 2 = accelerometer) are ignored.
   assert.equal(bridge.setSavedControlMode(2), false);
-  assert.equal(bridge.getSavedControlMode(), 1);
+  assert.equal(bridge.getSavedControlMode(), 4);
 
   // Throwing localStorage fails open cleanly.
   let broken_bridge = create_motion_sensor_bridge({
