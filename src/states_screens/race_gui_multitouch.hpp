@@ -43,6 +43,7 @@ private:
     
     bool m_gui_action;
     bool m_is_spectator_mode;
+    bool m_is_tilt_mode;
     unsigned int m_height;
     
     video::ITexture* m_steering_wheel_tex;
@@ -56,6 +57,7 @@ private:
     video::ITexture* m_wing_mirror_tex;
     video::ITexture* m_thunderbird_reset_tex;
     video::ITexture* m_drift_tex;
+    video::ITexture* m_gyro_tex;
     video::ITexture* m_bg_button_tex;
     video::ITexture* m_bg_button_focus_tex;
     video::ITexture* m_gui_action_tex;
@@ -69,6 +71,7 @@ private:
     void createReplayWatchGUI();
     void close();
     static void onCustomButtonPress(unsigned int button_id, bool pressed);
+    static void onRecenterGyroPress(unsigned int button_id, bool pressed);
 
 public:
      RaceGUIMultitouch(RaceGUIBase* race_gui);

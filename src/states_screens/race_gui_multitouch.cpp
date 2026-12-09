@@ -49,6 +49,7 @@ RaceGUIMultitouch::RaceGUIMultitouch(RaceGUIBase* race_gui)
     m_race_gui = race_gui;
     m_gui_action = false;
     m_is_spectator_mode = false;
+    m_is_tilt_mode = false;
     m_height = 0;
     m_steering_wheel_tex = NULL;
     m_steering_wheel_tex_mask_up = NULL;
@@ -61,6 +62,7 @@ RaceGUIMultitouch::RaceGUIMultitouch(RaceGUIBase* race_gui)
     m_wing_mirror_tex = NULL;
     m_thunderbird_reset_tex = NULL;
     m_drift_tex = NULL;
+    m_gyro_tex = NULL;
     m_bg_button_tex = NULL;
     m_bg_button_focus_tex = NULL;
     m_gui_action_tex = NULL;
@@ -153,6 +155,7 @@ void RaceGUIMultitouch::init()
     m_thunderbird_reset_tex = irr_driver->getTexture(FileManager::GUI_ICON, 
                                                "android/thunderbird_reset.png");
     m_drift_tex = irr_driver->getTexture(FileManager::GUI_ICON, "android/drift.png");
+    m_gyro_tex = irr_driver->getTexture(FileManager::GUI_ICON, "android/gyroscope_icon.png");
     m_bg_button_tex = irr_driver->getTexture(FileManager::GUI_ICON, 
                                                   "android/blur_bg_button.png");
     m_bg_button_focus_tex = irr_driver->getTexture(FileManager::GUI_ICON, 
@@ -172,14 +175,17 @@ void RaceGUIMultitouch::init()
     {
         createReplayWatchGUI();
         m_is_spectator_mode = true;
+        m_is_tilt_mode = false;
     }
     else if (cl && cl->isSpectator())
     {
         createSpectatorGUI();
         m_is_spectator_mode = true;
+        m_is_tilt_mode = false;
     }
     else
     {
+        m_is_spectator_mode = false;
         createRaceGUI();
     }
 }
@@ -213,6 +219,7 @@ void RaceGUIMultitouch::createRaceGUI()
     const float scale = UserConfigParams::m_multitouch_scale;
     const bool use_arcade =
         (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE);
+    m_is_tilt_mode = use_tilt;
 
     const int full_w = irr_driver->getActualScreenSize().Width;
     const int right_padding = std::max(0, (int)irr_driver->getDevice()->getRightPadding());
@@ -393,39 +400,164 @@ void RaceGUIMultitouch::createRaceGUI()
         return;
     }
 
+    if (use_tilt)
+    {
+        // Two-thumb split Gyroscope / Tilt HUD with auto-gas:
+        // Left thumb = large Drift (+ compact Brake above),
+        // Right thumb = large Nitro + Fire/Zipper side-by-side,
+        // Lower-center = countdown-only start boost (replaced by tilt bar in race),
+        // Top bar = Pause, Rescue, Look Back, and 1-tap Gyro Recenter.
+        const float usable_w = (float)std::max(1, w - (int)left_padding);
+        const float edge_margin = 0.45f * margin;
+        const float gap = 0.55f * margin;
+
+        const float drift_size = std::min(btn_size * 1.45f, usable_w * 0.18f);
+        const float brake_size = std::min(btn_small_size * 1.15f, usable_w * 0.12f);
+        const float nitro_size = std::min(btn_size * 1.35f, usable_w * 0.16f);
+        const float fire_size  = std::min(btn_size * 1.25f, usable_w * 0.15f);
+
+        float drift_x = left_padding + margin;
+        float drift_y = h_bottom - edge_margin - drift_size;
+        float brake_x = drift_x + (drift_size - brake_size) * 0.5f;
+        float brake_y = drift_y - gap - brake_size;
+
+        float nitro_x = w - margin - nitro_size;
+        float nitro_y = h_bottom - margin - nitro_size;
+        float fire_x  = nitro_x - gap - fire_size;
+        float fire_y  = h_bottom - margin - fire_size;
+
+        if (UserConfigParams::m_multitouch_inverted)
+        {
+            drift_x = w - margin - drift_size;
+            brake_x = drift_x + (drift_size - brake_size) * 0.5f;
+            nitro_x = left_padding + margin;
+            fire_x  = nitro_x + nitro_size + gap;
+        }
+
+        const int action_pad = (int)(gap * 0.5f);
+        const int mid_brake_y = (int)(brake_y + brake_size + gap * 0.5f);
+        const int mid_right_x = !UserConfigParams::m_multitouch_inverted
+            ? (int)(fire_x + fire_size + gap * 0.5f)
+            : (int)(nitro_x + nitro_size + gap * 0.5f);
+
+        // Left thumb: huge Drift + compact Brake above
+        m_device->addButton(BUTTON_SKIDDING,
+                            int(drift_x), int(drift_y),
+                            int(drift_size), int(drift_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted
+                ? 0
+                : std::max(0, int(drift_x) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted
+                ? std::min(full_w, int(drift_x + drift_size) + action_pad)
+                : full_w;
+            m_device->setLastButtonHitbox(hx, mid_brake_y,
+                                          std::max(1, hr - hx),
+                                          std::max(1, h - mid_brake_y));
+        }
+
+        m_device->addButton(BUTTON_DOWN,
+                            int(brake_x), int(brake_y),
+                            int(brake_size), int(brake_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted
+                ? 0
+                : std::max(0, int(brake_x) - action_pad);
+            const int hy = std::max(0, int(brake_y) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted
+                ? std::min(full_w, int(brake_x + brake_size) + action_pad)
+                : full_w;
+            m_device->setLastButtonHitbox(hx, hy,
+                                          std::max(1, hr - hx),
+                                          std::max(1, mid_brake_y - hy));
+        }
+
+        // Right thumb: large Nitro + Fire/Zipper side-by-side
+        m_device->addButton(BUTTON_NITRO,
+                            int(nitro_x), int(nitro_y),
+                            int(nitro_size), int(nitro_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted ? mid_right_x : 0;
+            const int hy = std::max(0, int(nitro_y) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted ? full_w : mid_right_x;
+            m_device->setLastButtonHitbox(hx, hy,
+                                          std::max(1, hr - hx),
+                                          std::max(1, h - hy));
+        }
+
+        m_device->addButton(BUTTON_FIRE,
+                            int(fire_x), int(fire_y),
+                            int(fire_size), int(fire_size));
+        {
+            const int hx = !UserConfigParams::m_multitouch_inverted
+                ? std::max(0, int(fire_x) - action_pad)
+                : mid_right_x;
+            const int hy = std::max(0, int(fire_y) - action_pad);
+            const int hr = !UserConfigParams::m_multitouch_inverted
+                ? mid_right_x
+                : std::min(full_w, int(fire_x + fire_size) + action_pad);
+            m_device->setLastButtonHitbox(hx, hy,
+                                          std::max(1, hr - hx),
+                                          std::max(1, h - hy));
+        }
+
+        // Countdown-only startup boost button in lower-center
+        const float boost_size = std::min(btn_size * 1.30f, usable_w * 0.16f);
+        const float boost_x = left_padding + (usable_w - boost_size) * 0.5f;
+        const float boost_y = h_bottom - edge_margin - boost_size;
+        const int boost_pad = (int)(boost_size * 0.25f);
+        m_device->addButton(BUTTON_UP,
+                            int(boost_x), int(boost_y),
+                            int(boost_size), int(boost_size));
+        m_device->setLastButtonHitbox(std::max(0, int(boost_x) - boost_pad),
+                                      std::max(0, int(boost_y) - boost_pad),
+                                      int(boost_size) + 2 * boost_pad,
+                                      int(boost_size) + 2 * boost_pad);
+
+        // Top bar: Pause, Rescue, Look Back, and 1-tap Gyro Recenter
+        const float top_x = std::max(margin_top, left_padding + margin_small);
+        m_device->addButton(BUTTON_ESCAPE,
+                            int(top_x), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+        m_device->addButton(BUTTON_RESCUE,
+                            int(top_x + col_small_size), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+        m_device->addButton(BUTTON_LOOK_BACKWARDS,
+                            int(top_x + 2 * col_small_size), int(top_padding + margin_small),
+                            int(btn_small_size), int(btn_small_size));
+        if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
+        {
+            m_device->addButton(BUTTON_CUSTOM,
+                                int(top_x + 3 * col_small_size), int(top_padding + margin_small),
+                                int(btn_small_size), int(btn_small_size),
+                                onRecenterGyroPress);
+        }
+
+        const float right_top_y = std::min(nitro_y, fire_y);
+        m_height = (unsigned int)std::max(0, h - int(right_top_y)) +
+                   (unsigned int)(margin * 0.5f);
+        return;
+    }
+
     float first_column_x = w - 2 * col_size;
     float second_column_x = w - 1 * col_size;
     float steering_wheel_margin = 0.6f * margin;
     float steering_wheel_x = steering_wheel_margin;
     steering_wheel_x += left_padding;
     float steering_wheel_y = h_bottom - steering_wheel_margin - btn2_size;
-    float steering_accel_margin = margin;
-    float steering_accel_x = steering_accel_margin;
-    steering_accel_x += left_padding;
-    float steering_accel_y = h_bottom - steering_accel_margin - btn2_size;
 
     if (UserConfigParams::m_multitouch_inverted)
     {
         first_column_x = margin + 1 * col_size + left_padding;
         second_column_x = margin + left_padding;
         steering_wheel_x = w - btn2_size - steering_wheel_margin;
-        steering_accel_x = w - btn2_size / 2 - steering_accel_margin;
     }
 
     m_height = (unsigned int)(2 * col_size + margin / 2) + bottom_padding;
-    
-    if (use_tilt)
-    {
-        m_device->addButton(BUTTON_UP_DOWN,
-                    int(steering_accel_x), int(steering_accel_y),
-                    int(btn2_size / 2), int(btn2_size));
-    }
-    else
-    {
-        m_device->addButton(BUTTON_STEERING,
-                            int(steering_wheel_x), int(steering_wheel_y),
-                            int(btn2_size), int(btn2_size));
-    }
+
+    m_device->addButton(BUTTON_STEERING,
+                        int(steering_wheel_x), int(steering_wheel_y),
+                        int(btn2_size), int(btn2_size));
 
     m_device->addButton(BUTTON_ESCAPE,
                         int(margin_top), int(top_padding + margin_small),
@@ -555,6 +687,23 @@ void RaceGUIMultitouch::onCustomButtonPress(unsigned int button_id,
 }
 
 //-----------------------------------------------------------------------------
+/** Callback function when the top-bar gyro recenter button is pressed.
+ */
+void RaceGUIMultitouch::onRecenterGyroPress(unsigned int button_id,
+                                            bool pressed)
+{
+    (void)button_id;
+    if (!pressed)
+        return;
+
+    MultitouchDevice* device = input_manager->getDeviceManager()->getMultitouchDevice();
+    if (device != NULL)
+    {
+        device->recenterOrientation();
+    }
+}
+
+//-----------------------------------------------------------------------------
 /** Draws the buttons for multitouch race GUI.
  *  \param kart The kart for which to show the data.
  *  \param viewport The viewport to use.
@@ -669,10 +818,13 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
         }
         else if (button->type == MultitouchButtonType::BUTTON_UP)
         {
-            // Countdown-only startup boost button in Arcade mode
+            // Countdown-only startup boost button in Arcade and Tilt modes
             World* world = World::getWorld();
-            if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE &&
-                (!world || !world->isStartPhase()))
+            const bool is_auto_accel =
+                UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE ||
+                UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE ||
+                UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ACCELEROMETER;
+            if (is_auto_accel && (!world || !world->isStartPhase()))
             {
                 continue;
             }
@@ -741,8 +893,15 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
             case MultitouchButtonType::BUTTON_SKIDDING:
                 btn_texture = m_drift_tex;
                 break;
+            case MultitouchButtonType::BUTTON_DOWN:
+                btn_texture = m_down_tex;
+                break;
             case MultitouchButtonType::BUTTON_CUSTOM:
-                if (button->id == 1)
+                if (!m_is_spectator_mode)
+                {
+                    btn_texture = m_gyro_tex;
+                }
+                else if (button->id == 1)
                 {
                     btn_texture = m_up_tex;
                 }
@@ -803,6 +962,61 @@ void RaceGUIMultitouch::draw(const AbstractKart* kart,
                 font->setScale(1.0f);
                 font->setBlackBorder(false);
             }
+        }
+    }
+
+    // Subtle visual tilt indicator bar at bottom-center during active race
+    if (m_is_tilt_mode && !m_is_spectator_mode)
+    {
+        World* world = World::getWorld();
+        if (world && !world->isStartPhase())
+        {
+            const int full_w = irr_driver->getActualScreenSize().Width;
+            const int full_h = irr_driver->getActualScreenSize().Height;
+            const int left_pad = std::max(0, (int)irr_driver->getDevice()->getLeftPadding());
+            const int right_pad = std::max(0, (int)irr_driver->getDevice()->getRightPadding());
+            const int bottom_pad = std::max(0, (int)irr_driver->getDevice()->getBottomPadding());
+            const int usable_w = std::max(1, full_w - left_pad - right_pad);
+
+            const int bar_w = std::max(80, (int)(usable_w * 0.24f));
+            const int bar_h = std::max(6, (int)(full_h * 0.015f));
+            const int bar_x = left_pad + (usable_w - bar_w) / 2;
+            const int bar_y = full_h - bottom_pad - std::max(12, (int)(full_h * 0.045f)) - bar_h;
+            const int center_x = bar_x + bar_w / 2;
+
+            // Dark translucent track backdrop
+            GL32_draw2DRectangle(video::SColor(135, 18, 22, 32),
+                core::rect<s32>(bar_x - 2, bar_y - 2,
+                                bar_x + bar_w + 2, bar_y + bar_h + 2));
+
+            // Center 0-degree tick mark
+            GL32_draw2DRectangle(video::SColor(175, 255, 255, 255),
+                core::rect<s32>(center_x - 1, bar_y - 4,
+                                center_x + 1, bar_y + bar_h + 4));
+
+            // Live curved steering fill from center to current tilt
+            const float steer = core::clamp(m_device->getSteerIndicator(), -1.0f, 1.0f);
+            const int tip_x = center_x + (int)(steer * (bar_w * 0.5f));
+            const bool full_lock = (fabsf(steer) >= 0.95f);
+            const video::SColor fill_color = full_lock
+                ? video::SColor(245, 255, 195, 55)
+                : video::SColor(225, 70, 210, 255);
+
+            if (tip_x > center_x)
+            {
+                GL32_draw2DRectangle(fill_color,
+                    core::rect<s32>(center_x, bar_y, tip_x, bar_y + bar_h));
+            }
+            else if (tip_x < center_x)
+            {
+                GL32_draw2DRectangle(fill_color,
+                    core::rect<s32>(tip_x, bar_y, center_x, bar_y + bar_h));
+            }
+
+            // Crisp pip at the active steering point
+            GL32_draw2DRectangle(video::SColor(245, 255, 255, 255),
+                core::rect<s32>(tip_x - 2, bar_y - 3,
+                                tip_x + 2, bar_y + bar_h + 3));
         }
     }
 #endif
