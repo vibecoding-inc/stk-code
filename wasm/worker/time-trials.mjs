@@ -25,6 +25,12 @@ const EMBED_TOP_N = 10;
 const MAX_INTERACTION_FOLLOWUPS = 5;
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
+export const MEMBER_VERIFY_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const MAX_MEMBERS_VERIFY_PER_PASS = 25;
+const MEMBER_VERIFY_CONCURRENCY = 5;
+const DISCORD_ERR_UNKNOWN_GUILD = 10004;
+const DISCORD_ERR_UNKNOWN_MEMBER = 10007;
+
 const MEDALS = ["🥇", "🥈", "🥉"];
 
 function json_response(body, status = 200, extra_headers = {}) {
@@ -99,25 +105,422 @@ export async function ensure_scope_member(
   if (update_guild_profile) {
     await db
       .prepare(
-        `INSERT INTO scope_members (scope_type, scope_id, user_id, joined_at, guild_nick, guild_avatar)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO scope_members (scope_type, scope_id, user_id, joined_at, guild_nick, guild_avatar, verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(scope_type, scope_id, user_id) DO UPDATE SET
            guild_nick = excluded.guild_nick,
-           guild_avatar = excluded.guild_avatar`
+           guild_avatar = excluded.guild_avatar,
+           verified_at = MAX(verified_at, excluded.verified_at)`
       )
-      .bind(scope_type, scope_id, user_id, now, safe_nick, safe_guild_avatar)
+      .bind(scope_type, scope_id, user_id, now, safe_nick, safe_guild_avatar, now)
       .run();
   }
   else {
     await db
       .prepare(
-        `INSERT INTO scope_members (scope_type, scope_id, user_id, joined_at, guild_nick, guild_avatar)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(scope_type, scope_id, user_id) DO NOTHING`
+        `INSERT INTO scope_members (scope_type, scope_id, user_id, joined_at, guild_nick, guild_avatar, verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(scope_type, scope_id, user_id) DO UPDATE SET
+           verified_at = MAX(verified_at, excluded.verified_at)`
       )
-      .bind(scope_type, scope_id, user_id, now, safe_nick, safe_guild_avatar)
+      .bind(scope_type, scope_id, user_id, now, safe_nick, safe_guild_avatar, now)
       .run();
   }
+}
+
+async function stamp_scope_members_verified(db, guild_id, user_ids, now_ms) {
+  if (!db || !guild_id || !Array.isArray(user_ids) || user_ids.length === 0) return;
+  for (let uid of user_ids) {
+    try {
+      await db
+        .prepare(
+          `UPDATE scope_members
+           SET verified_at = MAX(verified_at, ?)
+           WHERE scope_type = 'guild' AND scope_id = ? AND user_id = ?`
+        )
+        .bind(now_ms, guild_id, uid)
+        .run();
+    }
+    catch (err) {
+      console.warn(
+        `Failed to stamp verified_at for guild ${guild_id} user ${uid}:`,
+        err && err.message ? err.message : err
+      );
+    }
+  }
+}
+
+async function probe_single_guild_member({db, bot_token, guild_id, entry, now_ms, fetch_impl}) {
+  let uid = String(entry.user_id);
+  let resp;
+  try {
+    resp = await fetch_impl(
+      `${DISCORD_API_BASE}/guilds/${encodeURIComponent(guild_id)}/members/${encodeURIComponent(uid)}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bot ${bot_token}`,
+        },
+      }
+    );
+  }
+  catch (err) {
+    console.warn(
+      `Guild member verification network error for guild ${guild_id} user ${uid}:`,
+      err && err.message ? err.message : err
+    );
+    return {status: "transient_error", profile_changed: false};
+  }
+
+  if (resp.ok) {
+    let member = null;
+    try {
+      member = await resp.json();
+    }
+    catch {
+      member = null;
+    }
+
+    let has_member_fields = Boolean(
+      member &&
+      typeof member === "object" &&
+      (member.user || "nick" in member || "avatar" in member)
+    );
+
+    if (has_member_fields) {
+      let safe_nick =
+        typeof member.nick === "string" && member.nick.trim()
+          ? member.nick.trim().slice(0, 64)
+          : null;
+      let safe_guild_avatar =
+        typeof member.avatar === "string" && member.avatar.trim()
+          ? member.avatar.trim().slice(0, 128)
+          : null;
+
+      await db
+        .prepare(
+          `UPDATE scope_members
+           SET guild_nick = ?, guild_avatar = ?, verified_at = ?
+           WHERE scope_type = 'guild' AND scope_id = ? AND user_id = ?`
+        )
+        .bind(safe_nick, safe_guild_avatar, now_ms, guild_id, uid)
+        .run();
+
+      let next_global_name = null;
+      let next_global_avatar = entry.avatar || null;
+      if (member.user && typeof member.user === "object" && member.user.username) {
+        let username = String(member.user.username);
+        next_global_name = String(member.user.global_name || username);
+        next_global_avatar =
+          typeof member.user.avatar === "string" && member.user.avatar.trim()
+            ? member.user.avatar.trim().slice(0, 128)
+            : null;
+        await upsert_user(
+          db,
+          {
+            user_id: uid,
+            username,
+            display_name: next_global_name,
+            avatar: next_global_avatar,
+          },
+          now_ms
+        );
+      }
+
+      let next_display = safe_nick || next_global_name || entry.display_name || "Player";
+      let profile_changed =
+        next_display !== (entry.display_name || "Player") ||
+        (safe_guild_avatar || null) !== (entry.guild_avatar || null) ||
+        (next_global_avatar || null) !== (entry.avatar || null);
+
+      return {status: "member", profile_changed};
+    }
+
+    await db
+      .prepare(
+        `UPDATE scope_members
+         SET verified_at = ?
+         WHERE scope_type = 'guild' AND scope_id = ? AND user_id = ?`
+      )
+      .bind(now_ms, guild_id, uid)
+      .run();
+    return {status: "member", profile_changed: false};
+  }
+
+  if (resp.status === 404) {
+    let body = null;
+    try {
+      body = await resp.json();
+    }
+    catch {
+      body = null;
+    }
+    let code = Number(body && body.code);
+    if (code === DISCORD_ERR_UNKNOWN_MEMBER) {
+      await db
+        .prepare(
+          `DELETE FROM scope_members
+           WHERE scope_type = 'guild' AND scope_id = ? AND user_id = ?`
+        )
+        .bind(guild_id, uid)
+        .run();
+      return {status: "removed", profile_changed: true};
+    }
+    if (code === DISCORD_ERR_UNKNOWN_GUILD) {
+      return {status: "bot_not_in_guild", profile_changed: false};
+    }
+    return {status: "transient_error", profile_changed: false};
+  }
+
+  if (resp.status === 401 || resp.status === 403) {
+    return {status: "bot_not_in_guild", profile_changed: false};
+  }
+
+  return {status: "transient_error", profile_changed: false};
+}
+
+/**
+ * Lazily verifies stale guild `scope_members` rows via Bot REST
+ * `GET /guilds/{guild_id}/members/{user_id}` (no privileged `GUILD_MEMBERS` intent).
+ *
+ * - 200 OK: refreshes guild nick/avatar/global profile and updates `verified_at`.
+ * - 404 + code 10007 (Unknown Member): prunes the departed user from `scope_members`.
+ * - 403 / 404 + code 10004 (Unknown Guild): bot is not in the guild; short-circuits
+ *   immediately, preserves all rows, and stamps `verified_at` as a cooldown so
+ *   user-installed servers don't re-probe on every request.
+ * - 429 / 5xx / network errors: fails open, preserves all rows, leaves `verified_at` untouched.
+ */
+export async function verify_guild_scope_members({
+  db,
+  bot_token,
+  guild_id,
+  entries = [],
+  member_verified_at = null,
+  ttl_ms = MEMBER_VERIFY_TTL_MS,
+  max_checks = MAX_MEMBERS_VERIFY_PER_PASS,
+  concurrency = MEMBER_VERIFY_CONCURRENCY,
+  now_ms = Date.now(),
+  fetch_impl = fetch,
+}) {
+  if (!db || !bot_token || !guild_id || !Array.isArray(entries) || entries.length === 0) {
+    return {checked: 0, removed: 0, updated: 0, changed: false, bot_in_guild: true, aborted: false};
+  }
+
+  let candidates = [];
+  let seen = new Set();
+  for (let entry of entries) {
+    let uid = entry && entry.user_id ? String(entry.user_id) : "";
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    let last_verified =
+      member_verified_at && typeof member_verified_at.get === "function"
+        ? Number(member_verified_at.get(uid) || 0)
+        : Number((entry && entry.verified_at) || 0);
+    if (ttl_ms <= 0 || now_ms - last_verified >= ttl_ms) {
+      candidates.push(entry);
+    }
+  }
+
+  let cap = Math.max(0, Number(max_checks) || 0);
+  if (cap > 0 && candidates.length > cap) {
+    candidates = candidates.slice(0, cap);
+  }
+  if (candidates.length === 0) {
+    return {checked: 0, removed: 0, updated: 0, changed: false, bot_in_guild: true, aborted: false};
+  }
+
+  let checked = 0;
+  let removed = 0;
+  let updated = 0;
+  let bot_in_guild = true;
+  let aborted = false;
+
+  // Probe the first candidate alone so non-bot guilds (403 / 10004) or outages
+  // short-circuit after a single HTTP request instead of firing a full concurrent batch.
+  let first_res = await probe_single_guild_member({
+    db,
+    bot_token,
+    guild_id,
+    entry: candidates[0],
+    now_ms,
+    fetch_impl,
+  });
+  checked += 1;
+
+  if (first_res.status === "bot_not_in_guild") {
+    bot_in_guild = false;
+    await stamp_scope_members_verified(
+      db,
+      guild_id,
+      candidates.map((c) => String(c.user_id)),
+      now_ms
+    );
+    return {checked, removed: 0, updated: 0, changed: false, bot_in_guild: false, aborted: false};
+  }
+  if (first_res.status === "transient_error") {
+    return {checked, removed: 0, updated: 0, changed: false, bot_in_guild: true, aborted: true};
+  }
+  if (first_res.status === "removed") {
+    removed += 1;
+  }
+  else if (first_res.profile_changed) {
+    updated += 1;
+  }
+
+  let batch_size = Math.max(1, Number(concurrency) || MEMBER_VERIFY_CONCURRENCY);
+  for (let i = 1; i < candidates.length; i += batch_size) {
+    let slice = candidates.slice(i, i + batch_size);
+    let results = await Promise.all(
+      slice.map((entry) =>
+        probe_single_guild_member({db, bot_token, guild_id, entry, now_ms, fetch_impl})
+      )
+    );
+    checked += results.length;
+
+    let hit_no_bot = false;
+    let hit_transient = false;
+    for (let r of results) {
+      if (r.status === "removed") {
+        removed += 1;
+      }
+      else if (r.status === "member" && r.profile_changed) {
+        updated += 1;
+      }
+      else if (r.status === "bot_not_in_guild") {
+        hit_no_bot = true;
+      }
+      else if (r.status === "transient_error") {
+        hit_transient = true;
+      }
+    }
+
+    if (hit_no_bot) {
+      bot_in_guild = false;
+      let remaining_ids = candidates.slice(i + slice.length).map((c) => String(c.user_id));
+      await stamp_scope_members_verified(db, guild_id, remaining_ids, now_ms);
+      break;
+    }
+    if (hit_transient) {
+      aborted = true;
+      break;
+    }
+  }
+
+  return {
+    checked,
+    removed,
+    updated,
+    changed: removed > 0 || updated > 0,
+    bot_in_guild,
+    aborted,
+  };
+}
+
+/**
+ * Runs a leaderboard query and lazily verifies stale guild `scope_members` rows
+ * when the Bot token is configured. Supports an optional `wait_ms` budget (for
+ * Discord's 3-second interaction deadline), falling back fail-open while letting
+ * verification finish in `ctx.waitUntil`.
+ */
+export async function query_verified_leaderboard({
+  env,
+  scope_type,
+  scope_id,
+  query_fn,
+  ttl_ms = MEMBER_VERIFY_TTL_MS,
+  max_checks = MAX_MEMBERS_VERIFY_PER_PASS,
+  wait_ms = null,
+  ctx = null,
+  now_ms = Date.now(),
+  fetch_impl = fetch,
+  skip_verify = false,
+}) {
+  let lb = await query_fn();
+  if (
+    skip_verify ||
+    scope_type !== "guild" ||
+    !env ||
+    !env.TIME_TRIALS_DB ||
+    !env.DISCORD_BOT_TOKEN ||
+    !lb ||
+    !Array.isArray(lb.entries) ||
+    lb.entries.length === 0
+  ) {
+    return lb;
+  }
+
+  let has_stale = lb.entries.some((entry) => {
+    let last_verified =
+      lb.member_verified_at && typeof lb.member_verified_at.get === "function"
+        ? Number(lb.member_verified_at.get(entry.user_id) || 0)
+        : 0;
+    return ttl_ms <= 0 || now_ms - last_verified >= ttl_ms;
+  });
+  if (!has_stale) {
+    return lb;
+  }
+
+  let verify_promise = (async () => {
+    let current = lb;
+    let remaining_budget = Math.max(1, Number(max_checks) || MAX_MEMBERS_VERIFY_PER_PASS);
+
+    for (let pass = 0; pass < 2 && remaining_budget > 0; pass++) {
+      let res = await verify_guild_scope_members({
+        db: env.TIME_TRIALS_DB,
+        bot_token: env.DISCORD_BOT_TOKEN,
+        guild_id: scope_id,
+        entries: current.entries,
+        member_verified_at: current.member_verified_at,
+        ttl_ms,
+        max_checks: remaining_budget,
+        now_ms,
+        fetch_impl,
+      });
+      remaining_budget -= res.checked;
+
+      if (!res.changed) {
+        break;
+      }
+
+      current = await query_fn();
+
+      // Only do a second pass if a member was removed and new stale entries may have slid in.
+      if (res.removed === 0 || !res.bot_in_guild || res.aborted || !current.entries.length) {
+        break;
+      }
+    }
+
+    return current;
+  })().catch((err) => {
+    console.warn(
+      `Guild member verification failed for guild ${scope_id} (fail-open):`,
+      err && err.message ? err.message : err
+    );
+    return lb;
+  });
+
+  if (typeof wait_ms === "number" && wait_ms > 0) {
+    const TIMED_OUT = Symbol("verify_timeout");
+    let timer_id;
+    let raced = await Promise.race([
+      verify_promise,
+      new Promise((resolve) => {
+        timer_id = setTimeout(() => resolve(TIMED_OUT), wait_ms);
+      }),
+    ]);
+    clearTimeout(timer_id);
+
+    if (raced !== TIMED_OUT) {
+      return raced;
+    }
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(verify_promise);
+    }
+    return lb;
+  }
+
+  return await verify_promise;
 }
 
 /**
@@ -132,7 +535,7 @@ export async function query_scope_leaderboard(
   let rows_result = await db
     .prepare(
       `SELECT u.user_id, u.display_name, u.username, u.avatar,
-              sm.guild_nick, sm.guild_avatar,
+              sm.guild_nick, sm.guild_avatar, sm.verified_at,
               p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
        FROM scope_members sm
        INNER JOIN user_pbs p
@@ -166,23 +569,28 @@ export async function query_scope_leaderboard(
     .first();
 
   let guild_id = scope_type === "guild" ? scope_id : null;
-  let entries = (rows_result && rows_result.results ? rows_result.results : []).map((row, idx) => ({
-    rank: idx + 1,
-    run_id: row.run_id,
-    user_id: row.user_id,
-    display_name: row.guild_nick || row.display_name || row.username || "Player",
-    avatar: row.avatar || null,
-    guild_avatar: row.guild_avatar || null,
-    guild_id,
-    kart: row.kart,
-    kart_color: typeof row.kart_color === "number" ? row.kart_color : 0,
-    time_ms: Number(row.time_ms),
-    updated_at: Number(row.updated_at),
-  }));
+  let member_verified_at = new Map();
+  let entries = (rows_result && rows_result.results ? rows_result.results : []).map((row, idx) => {
+    member_verified_at.set(row.user_id, Number(row.verified_at || 0));
+    return {
+      rank: idx + 1,
+      run_id: row.run_id,
+      user_id: row.user_id,
+      display_name: row.guild_nick || row.display_name || row.username || "Player",
+      avatar: row.avatar || null,
+      guild_avatar: row.guild_avatar || null,
+      guild_id,
+      kart: row.kart,
+      kart_color: typeof row.kart_color === "number" ? row.kart_color : 0,
+      time_ms: Number(row.time_ms),
+      updated_at: Number(row.updated_at),
+    };
+  });
 
   return {
     entries,
     total_players: Number(count_row && count_row.total ? count_row.total : entries.length),
+    member_verified_at,
   };
 }
 
@@ -206,7 +614,7 @@ export async function query_daily_scope_leaderboard(
   let rows_result = await db
     .prepare(
       `SELECT u.user_id, u.display_name, u.username, u.avatar,
-              sm.guild_nick, sm.guild_avatar,
+              sm.guild_nick, sm.guild_avatar, sm.verified_at,
               p.run_id, p.kart, p.kart_color, p.time_ms, p.updated_at
        FROM scope_members sm
        INNER JOIN daily_runs p
@@ -234,23 +642,28 @@ export async function query_daily_scope_leaderboard(
     .first();
 
   let guild_id = scope_type === "guild" ? scope_id : null;
-  let entries = (rows_result && rows_result.results ? rows_result.results : []).map((row, idx) => ({
-    rank: idx + 1,
-    run_id: row.run_id,
-    user_id: row.user_id,
-    display_name: row.guild_nick || row.display_name || row.username || "Player",
-    avatar: row.avatar || null,
-    guild_avatar: row.guild_avatar || null,
-    guild_id,
-    kart: row.kart,
-    kart_color: typeof row.kart_color === "number" ? row.kart_color : 0,
-    time_ms: Number(row.time_ms),
-    updated_at: Number(row.updated_at),
-  }));
+  let member_verified_at = new Map();
+  let entries = (rows_result && rows_result.results ? rows_result.results : []).map((row, idx) => {
+    member_verified_at.set(row.user_id, Number(row.verified_at || 0));
+    return {
+      rank: idx + 1,
+      run_id: row.run_id,
+      user_id: row.user_id,
+      display_name: row.guild_nick || row.display_name || row.username || "Player",
+      avatar: row.avatar || null,
+      guild_avatar: row.guild_avatar || null,
+      guild_id,
+      kart: row.kart,
+      kart_color: typeof row.kart_color === "number" ? row.kart_color : 0,
+      time_ms: Number(row.time_ms),
+      updated_at: Number(row.updated_at),
+    };
+  });
 
   return {
     entries,
     total_players: Number(count_row && count_row.total ? count_row.total : entries.length),
+    member_verified_at,
   };
 }
 
@@ -881,7 +1294,7 @@ async function announce_new_first_place({
   }
 }
 
-async function handleGetChallenge({request, env, challenge_id}) {
+async function handleGetChallenge({request, env, ctx, challenge_id, fetch_impl = fetch, now_ms = Date.now()}) {
   if (!env.TIME_TRIALS_DB) {
     return json_response({error: "TIME_TRIALS_DB is not configured."}, 503);
   }
@@ -901,7 +1314,7 @@ async function handleGetChallenge({request, env, challenge_id}) {
     return json_response({error: "Forbidden: challenge belongs to another Discord context."}, 403);
   }
 
-  let now = Date.now();
+  let now = now_ms;
   await ensure_scope_member(env.TIME_TRIALS_DB, {
     scope_type: claims.scope_type,
     scope_id: claims.scope_id,
@@ -909,22 +1322,31 @@ async function handleGetChallenge({request, env, challenge_id}) {
   }, now);
 
   let is_daily = is_daily_challenge(challenge);
-  let lb = is_daily
-    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        day_key: challenge.day_key,
-        limit: MAX_GHOSTS_RETURNED,
-      })
-    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        track: challenge.track,
-        difficulty: challenge.difficulty,
-        laps: challenge.laps,
-        reverse: Boolean(challenge.reverse),
-        limit: MAX_GHOSTS_RETURNED,
-      });
+  let lb = await query_verified_leaderboard({
+    env,
+    scope_type: challenge.scope_type,
+    scope_id: challenge.scope_id,
+    ctx,
+    now_ms: now,
+    fetch_impl,
+    query_fn: () =>
+      is_daily
+        ? query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            day_key: challenge.day_key,
+            limit: MAX_GHOSTS_RETURNED,
+          })
+        : query_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            track: challenge.track,
+            difficulty: challenge.difficulty,
+            laps: challenge.laps,
+            reverse: Boolean(challenge.reverse),
+            limit: MAX_GHOSTS_RETURNED,
+          }),
+  });
 
   // Always include the requesting player's own PB in the ghost list even if outside top 20.
   let ghosts = [...lb.entries];
@@ -1203,22 +1625,31 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch, now_ms = 
   }, now);
 
   // Check current #1 in this scope BEFORE updating so we know if #1 changed.
-  let prev_top = is_daily
-    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        day_key: challenge.day_key,
-        limit: 1,
-      })
-    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        track: challenge.track,
-        difficulty: challenge.difficulty,
-        laps: challenge.laps,
-        reverse: Boolean(challenge.reverse),
-        limit: 1,
-      });
+  let prev_top = await query_verified_leaderboard({
+    env,
+    scope_type: challenge.scope_type,
+    scope_id: challenge.scope_id,
+    ctx,
+    now_ms: now,
+    fetch_impl,
+    query_fn: () =>
+      is_daily
+        ? query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            day_key: challenge.day_key,
+            limit: 1,
+          })
+        : query_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            track: challenge.track,
+            difficulty: challenge.difficulty,
+            laps: challenge.laps,
+            reverse: Boolean(challenge.reverse),
+            limit: 1,
+          }),
+  });
   let prev_first = prev_top.entries[0] || null;
 
   // Check user's existing canonical all-time PB for this track configuration.
@@ -1378,22 +1809,31 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch, now_ms = 
     }
   }
 
-  let updated_lb = is_daily
-    ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        day_key: challenge.day_key,
-        limit: MAX_GHOSTS_RETURNED,
-      })
-    : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-        scope_type: challenge.scope_type,
-        scope_id: challenge.scope_id,
-        track: challenge.track,
-        difficulty: challenge.difficulty,
-        laps: challenge.laps,
-        reverse: Boolean(challenge.reverse),
-        limit: MAX_GHOSTS_RETURNED,
-      });
+  let updated_lb = await query_verified_leaderboard({
+    env,
+    scope_type: challenge.scope_type,
+    scope_id: challenge.scope_id,
+    ctx,
+    now_ms: now,
+    fetch_impl,
+    query_fn: () =>
+      is_daily
+        ? query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            day_key: challenge.day_key,
+            limit: MAX_GHOSTS_RETURNED,
+          })
+        : query_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: challenge.scope_type,
+            scope_id: challenge.scope_id,
+            track: challenge.track,
+            difficulty: challenge.difficulty,
+            laps: challenge.laps,
+            reverse: Boolean(challenge.reverse),
+            limit: MAX_GHOSTS_RETURNED,
+          }),
+  });
 
   let my_entry = updated_lb.entries.find((e) => e.user_id === claims.sub) || null;
   let new_first = updated_lb.entries[0] || null;
@@ -1559,7 +1999,7 @@ export async function handleTimeTrials({request, env, ctx, fetch_impl = fetch, n
     if (request.method !== "GET") {
       return new Response("Method Not Allowed", {status: 405});
     }
-    return handleGetChallenge({request, env, challenge_id: challenge_match[1]});
+    return handleGetChallenge({request, env, ctx, challenge_id: challenge_match[1], fetch_impl, now_ms});
   }
 
   let replay_match = path.match(/^\/api\/timetrials\/runs\/([A-Za-z0-9_-]+)\/replay$/);

@@ -28,6 +28,7 @@ import {
   ensure_scope_member,
   query_scope_leaderboard,
   query_daily_scope_leaderboard,
+  query_verified_leaderboard,
   is_daily_challenge,
   ensure_podium_image,
   edit_message_via_webhook,
@@ -263,6 +264,7 @@ export async function handleInteractions({
   ctx,
   fetch_impl = fetch,
   podium_wait_ms = 1500,
+  verify_wait_ms = 600,
   now_ms = Date.now(),
 }) {
   if (request.method !== "POST") {
@@ -605,11 +607,26 @@ export async function handleInteractions({
       }
 
       let daily_cfg = await generate_daily_challenge(resolved.day_key);
-      let leaderboard = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+      let is_user_install_only = Boolean(
+        interaction.authorizing_integration_owners &&
+        !interaction.authorizing_integration_owners["0"]
+      );
+      let leaderboard = await query_verified_leaderboard({
+        env,
         scope_type: scope.scope_type,
         scope_id: scope.scope_id,
-        day_key: resolved.day_key,
-        limit: 10,
+        wait_ms: verify_wait_ms,
+        skip_verify: is_user_install_only,
+        ctx,
+        now_ms: now,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: scope.scope_type,
+            scope_id: scope.scope_id,
+            day_key: resolved.day_key,
+            limit: 10,
+          }),
       });
 
       let challenge;
@@ -785,14 +802,29 @@ export async function handleInteractions({
       )
       .run();
 
-    let leaderboard = await query_scope_leaderboard(env.TIME_TRIALS_DB, {
+    let is_user_install_only = Boolean(
+      interaction.authorizing_integration_owners &&
+      !interaction.authorizing_integration_owners["0"]
+    );
+    let leaderboard = await query_verified_leaderboard({
+      env,
       scope_type: scope.scope_type,
       scope_id: scope.scope_id,
-      track: track.id,
-      difficulty,
-      laps,
-      reverse,
-      limit: 10,
+      wait_ms: verify_wait_ms,
+      skip_verify: is_user_install_only,
+      ctx,
+      now_ms: now,
+      fetch_impl,
+      query_fn: () =>
+        query_scope_leaderboard(env.TIME_TRIALS_DB, {
+          scope_type: scope.scope_type,
+          scope_id: scope.scope_id,
+          track: track.id,
+          difficulty,
+          laps,
+          reverse,
+          limit: 10,
+        }),
     });
 
     let public_origin = new URL(request.url).origin;
@@ -860,11 +892,26 @@ export async function handleInteractions({
       }, now);
 
       let daily_cfg = await generate_daily_challenge(day_key);
-      let leaderboard = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+      let is_user_install_only = Boolean(
+        interaction.authorizing_integration_owners &&
+        !interaction.authorizing_integration_owners["0"]
+      );
+      let leaderboard = await query_verified_leaderboard({
+        env,
         scope_type: scope.scope_type,
         scope_id: scope.scope_id,
-        day_key,
-        limit: 10,
+        wait_ms: verify_wait_ms,
+        skip_verify: is_user_install_only,
+        ctx,
+        now_ms: now,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type: scope.scope_type,
+            scope_id: scope.scope_id,
+            day_key,
+            limit: 10,
+          }),
       });
 
       let virtual_challenge = {
@@ -961,11 +1008,26 @@ export async function handleInteractions({
             data: {content: "Invalid Daily replay date.", flags: 64},
           });
         }
-        let lb = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+        let is_user_install_only = Boolean(
+          interaction.authorizing_integration_owners &&
+          !interaction.authorizing_integration_owners["0"]
+        );
+        let lb = await query_verified_leaderboard({
+          env,
           scope_type: scope.scope_type,
           scope_id: scope.scope_id,
-          day_key: watch_day_key,
-          limit: 1,
+          wait_ms: verify_wait_ms,
+          skip_verify: is_user_install_only,
+          ctx,
+          now_ms: now,
+          fetch_impl,
+          query_fn: () =>
+            query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+              scope_type: scope.scope_type,
+              scope_id: scope.scope_id,
+              day_key: watch_day_key,
+              limit: 1,
+            }),
         });
         if (!lb || lb.total_players <= 0) {
           return json_response({
@@ -1046,22 +1108,37 @@ export async function handleInteractions({
               data: {content: "Challenge not found.", flags: 64},
             });
           }
-          let lb = is_daily_challenge(existing_challenge)
-            ? await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
-                scope_type: scope.scope_type,
-                scope_id: scope.scope_id,
-                day_key: existing_challenge.day_key,
-                limit: 1,
-              })
-            : await query_scope_leaderboard(env.TIME_TRIALS_DB, {
-                scope_type: scope.scope_type,
-                scope_id: scope.scope_id,
-                track: existing_challenge.track,
-                difficulty: existing_challenge.difficulty,
-                laps: existing_challenge.laps,
-                reverse: Boolean(existing_challenge.reverse),
-                limit: 1,
-              });
+          let is_user_install_only = Boolean(
+            interaction.authorizing_integration_owners &&
+            !interaction.authorizing_integration_owners["0"]
+          );
+          let lb = await query_verified_leaderboard({
+            env,
+            scope_type: scope.scope_type,
+            scope_id: scope.scope_id,
+            wait_ms: verify_wait_ms,
+            skip_verify: is_user_install_only,
+            ctx,
+            now_ms: now,
+            fetch_impl,
+            query_fn: () =>
+              is_daily_challenge(existing_challenge)
+                ? query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+                    scope_type: scope.scope_type,
+                    scope_id: scope.scope_id,
+                    day_key: existing_challenge.day_key,
+                    limit: 1,
+                  })
+                : query_scope_leaderboard(env.TIME_TRIALS_DB, {
+                    scope_type: scope.scope_type,
+                    scope_id: scope.scope_id,
+                    track: existing_challenge.track,
+                    difficulty: existing_challenge.difficulty,
+                    laps: existing_challenge.laps,
+                    reverse: Boolean(existing_challenge.reverse),
+                    limit: 1,
+                  }),
+          });
           if (!lb || lb.total_players <= 0) {
             return json_response({
               type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,

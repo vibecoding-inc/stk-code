@@ -11,6 +11,7 @@ import {
 } from "./daily.mjs";
 import {
   query_daily_scope_leaderboard,
+  query_verified_leaderboard,
   ensure_podium_image,
   build_challenge_embed,
   build_challenge_components,
@@ -61,12 +62,22 @@ export async function handleDailyCron({
       let scope_id = String(sub.guild_id);
       let channel_id = String(sub.channel_id);
 
-      // 1. Query yesterday's final scope leaderboard.
-      let yesterday_lb = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+      // 1. Query yesterday's final scope leaderboard, force-verifying guild membership
+      //    so members who left before midnight are excluded from the permanent recap.
+      let yesterday_lb = await query_verified_leaderboard({
+        env,
         scope_type,
         scope_id,
-        day_key: yesterday,
-        limit: 10,
+        ttl_ms: 0,
+        now_ms,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type,
+            scope_id,
+            day_key: yesterday,
+            limit: 10,
+          }),
       });
 
       let yesterday_challenge = {
@@ -183,11 +194,19 @@ export async function handleDailyCron({
         kart_rule_value: today_cfg.kart_rule_value,
       };
 
-      let today_lb = await query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+      let today_lb = await query_verified_leaderboard({
+        env,
         scope_type,
         scope_id,
-        day_key: today,
-        limit: 10,
+        now_ms,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_scope_leaderboard(env.TIME_TRIALS_DB, {
+            scope_type,
+            scope_id,
+            day_key: today,
+            limit: 10,
+          }),
       });
 
       let today_podium_url =

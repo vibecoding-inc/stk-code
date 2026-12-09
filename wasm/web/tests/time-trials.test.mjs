@@ -75,6 +75,7 @@ function create_mock_db() {
           avatar: u.avatar || null,
           guild_nick: sm.guild_nick || null,
           guild_avatar: sm.guild_avatar || null,
+          verified_at: Number(sm.verified_at || 0),
           run_id: pb.run_id,
           kart: pb.kart,
           kart_color: pb.kart_color,
@@ -110,14 +111,72 @@ function create_mock_db() {
             });
           }
           else if (norm.startsWith("INSERT INTO scope_members")) {
-            let [scope_type, scope_id, user_id, _joined, guild_nick, guild_avatar] = bound;
+            let [scope_type, scope_id, user_id, joined_at, guild_nick, guild_avatar, verified_at] = bound;
             let key = `${scope_type}|${scope_id}|${user_id}`;
-            if (norm.includes("DO UPDATE") || !scope_members.has(key)) {
+            let prev = scope_members.get(key);
+            let next_verified = Math.max(
+              Number((prev && prev.verified_at) || 0),
+              Number(verified_at !== undefined ? verified_at : joined_at || 0)
+            );
+            if (!prev) {
               scope_members.set(key, {
                 guild_nick: guild_nick || null,
                 guild_avatar: guild_avatar || null,
+                verified_at: next_verified,
               });
             }
+            else if (norm.includes("guild_nick = excluded.guild_nick")) {
+              scope_members.set(key, {
+                guild_nick: guild_nick || null,
+                guild_avatar: guild_avatar || null,
+                verified_at: next_verified,
+              });
+            }
+            else if (norm.includes("DO UPDATE")) {
+              scope_members.set(key, {
+                ...prev,
+                verified_at: next_verified,
+              });
+            }
+          }
+          else if (norm.startsWith("UPDATE scope_members")) {
+            if (norm.includes("SET guild_nick = ?, guild_avatar = ?, verified_at = ?")) {
+              let [guild_nick, guild_avatar, verified_at, scope_id, user_id] = bound;
+              let key = `guild|${scope_id}|${user_id}`;
+              if (scope_members.has(key)) {
+                scope_members.set(key, {
+                  guild_nick: guild_nick || null,
+                  guild_avatar: guild_avatar || null,
+                  verified_at: Number(verified_at || 0),
+                });
+              }
+            }
+            else if (norm.includes("SET verified_at = MAX(verified_at, ?)")) {
+              let [verified_at, scope_id, user_id] = bound;
+              let key = `guild|${scope_id}|${user_id}`;
+              let prev = scope_members.get(key);
+              if (prev) {
+                scope_members.set(key, {
+                  ...prev,
+                  verified_at: Math.max(Number(prev.verified_at || 0), Number(verified_at || 0)),
+                });
+              }
+            }
+            else if (norm.includes("SET verified_at = ?")) {
+              let [verified_at, scope_id, user_id] = bound;
+              let key = `guild|${scope_id}|${user_id}`;
+              let prev = scope_members.get(key);
+              if (prev) {
+                scope_members.set(key, {
+                  ...prev,
+                  verified_at: Number(verified_at || 0),
+                });
+              }
+            }
+          }
+          else if (norm.startsWith("DELETE FROM scope_members")) {
+            let [scope_id, user_id] = bound;
+            scope_members.delete(`guild|${scope_id}|${user_id}`);
           }
           else if (norm.startsWith("INSERT INTO challenges")) {
             let [
