@@ -9,7 +9,6 @@ export const STANDARD_TRACKS = [
   {id: "cornfield_crossing", name: "Cornfield Crossing"},
   {id: "fortmagma", name: "Fort Magma"},
   {id: "gran_paradiso_island", name: "Gran Paradiso Island"},
-  {id: "green_valley", name: "Green Valley"},
   {id: "hacienda", name: "Hacienda"},
   {id: "lighthouse", name: "Around the Lighthouse"},
   {id: "mines", name: "Old Mine"},

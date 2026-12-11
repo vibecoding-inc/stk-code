@@ -154,3 +154,17 @@ test("generate_daily_challenge is deterministic and matches target probability d
   near(rule_counts.heavy, 0.20);
   near(rule_counts.kart, 0.10);
 });
+
+test("STANDARD_TRACKS excludes removed addon green_valley while preserving historical daily picks", async () => {
+  assert.equal(STANDARD_TRACKS.some((t) => t.id === "green_valley"), false);
+  assert.equal(STANDARD_TRACKS.length, 21);
+
+  // Historical days before the 2026-12-12 fix keep their original recorded tracks.
+  assert.equal((await generate_daily_challenge("2026-12-10")).track, "olivermath");
+  assert.equal((await generate_daily_challenge("2026-12-11")).track, "abyss");
+
+  // 2026-12-12 (which previously rolled nonexistent green_valley) resolves to hacienda.
+  let d12 = await generate_daily_challenge("2026-12-12");
+  assert.equal(d12.track, "hacienda");
+  assert.equal(d12.track_name, "Hacienda");
+});

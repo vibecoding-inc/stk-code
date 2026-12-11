@@ -209,7 +209,7 @@ export function format_kart_rule_label(kart_rule_type, kart_rule_value) {
  * Deterministically generates the global Daily Challenge configuration for `day_key`.
  *
  * Weights:
- *   - Track:      Uniform across all 22 STANDARD_TRACKS (repeats allowed)
+ *   - Track:      Uniform across all 21 STANDARD_TRACKS (repeats allowed)
  *   - Laps:       Fixed 2
  *   - Direction:  70% Normal / 30% Reverse
  *   - Difficulty: 5% Novice / 20% Intermediate / 55% Expert / 20% SuperTux
@@ -234,7 +234,18 @@ export async function generate_daily_challenge(day_key) {
   let r_kart_bucket = view.getUint32(12, false) / U32_SCALE;
   let r_kart_pick = view.getUint32(16, false) / U32_SCALE;
 
-  let track = STANDARD_TRACKS[Math.floor(r_track * STANDARD_TRACKS.length)];
+  // Before 2026-12-12, STANDARD_TRACKS erroneously included removed addon track
+  // "green_valley" at index 7 (never rolled in 2026-12-01..2026-12-11). Preserve
+  // historical daily track picks so past `/daily` lookups and replays still match
+  // recorded runs (e.g. 2026-12-10 on olivermath).
+  let track;
+  if (day_key >= DAILY_EPOCH && day_key < "2026-12-12") {
+    let legacy_idx = Math.floor(r_track * (STANDARD_TRACKS.length + 1));
+    track = STANDARD_TRACKS[legacy_idx > 7 ? legacy_idx - 1 : legacy_idx];
+  }
+  else {
+    track = STANDARD_TRACKS[Math.floor(r_track * STANDARD_TRACKS.length)];
+  }
   let reverse = r_reverse >= 0.70;
 
   let difficulty;
