@@ -21,10 +21,16 @@
 #include "karts/controller/kart_control.hpp"
 #include "modes/world.hpp"
 
+#include <algorithm>
+
 GhostController::GhostController(AbstractKart *kart, core::stringw display_name)
                 : Controller(kart)
 {
     m_display_name = display_name;
+    m_current_index = 0;
+    m_current_time = 0.0f;
+    m_use_replay_time_override = false;
+    m_replay_time_override = 0.0f;
 }   // GhostController
 
 //-----------------------------------------------------------------------------
@@ -32,19 +38,47 @@ void GhostController::reset()
 {
     m_current_index = 0;
     m_current_time = 0.0f;
+    m_use_replay_time_override = false;
+    m_replay_time_override = 0.0f;
 }   // reset
 
 //-----------------------------------------------------------------------------
 void GhostController::update(int ticks)
 {
-    m_current_time = World::getWorld()->getTime();
-    // Find (if necessary) the next index to use
-    if (m_current_time != 0.0f)
+    if (m_use_replay_time_override)
     {
-        while (m_current_index + 1 < m_all_times.size() &&
-               m_current_time >= m_all_times[m_current_index + 1])
+        m_current_time = m_replay_time_override;
+        if (m_all_times.size() < 2)
         {
-            m_current_index++;
+            m_current_index = 0;
+        }
+        else if (m_current_time <= m_all_times.front())
+        {
+            m_current_time = m_all_times.front();
+            m_current_index = 0;
+        }
+        else if (m_current_time >= m_all_times.back())
+        {
+            m_current_index = (unsigned int)m_all_times.size() - 1;
+        }
+        else
+        {
+            auto it = std::upper_bound(m_all_times.begin(), m_all_times.end(),
+                                       m_current_time);
+            m_current_index = (unsigned int)(it - m_all_times.begin()) - 1;
+        }
+    }
+    else
+    {
+        m_current_time = World::getWorld()->getTime();
+        // Find (if necessary) the next index to use
+        if (m_current_time != 0.0f)
+        {
+            while (m_current_index + 1 < m_all_times.size() &&
+                   m_current_time >= m_all_times[m_current_index + 1])
+            {
+                m_current_index++;
+            }
         }
     }
 

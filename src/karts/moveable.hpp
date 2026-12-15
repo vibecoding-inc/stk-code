@@ -150,6 +150,12 @@ public:
     const Vec3& getSmoothedXYZ() const
            { return (Vec3&)SmoothNetworkBody::getSmoothedTrans().getOrigin(); }
     // ------------------------------------------------------------------------
+    void snapSmoothedTransform()
+    {
+        SmoothNetworkBody::reset();
+        SmoothNetworkBody::setSmoothedTransform(m_transform);
+    }
+    // ------------------------------------------------------------------------
     virtual const std::string& getIdent() const
     {
         static std::string unused("unused");

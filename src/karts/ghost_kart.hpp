@@ -106,6 +106,15 @@ public:
     // ------------------------------------------------------------------------
     const ReplayPlay::ReplayData& getReplayData() const
                                                      { return m_replay_data; }
+    // ------------------------------------------------------------------------
+    const std::vector<btTransform>& getAllTransforms() const
+                                                   { return m_all_transform; }
+    const std::vector<ReplayBase::PhysicInfo>& getAllPhysicInfo() const
+                                                 { return m_all_physic_info; }
+    const std::vector<ReplayBase::BonusInfo>& getAllBonusInfo() const
+                                                  { return m_all_bonus_info; }
+    const std::vector<ReplayBase::KartReplayEvent>& getAllReplayEvents() const
+                                               { return m_all_replay_events; }
 };   // GhostKart
 #endif
 

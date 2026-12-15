@@ -119,7 +119,15 @@ void GhostKart::update(int ticks)
     }
 
     const unsigned int idx = gc->getCurrentReplayIndex();
-    if (!RaceManager::get()->isWatchingReplay())
+    if (gc->hasReplayTimeOverride())
+    {
+        // When scrubbing backward/forward during highlights, ensure the ghost
+        // (along with its attached 3D name & Discord avatar billboards) is
+        // visible whenever it is within its active replay range.
+        if (m_node)
+            m_node->setVisible(true);
+    }
+    else if (!RaceManager::get()->isWatchingReplay())
     {
         if (idx == 0)
         {
@@ -150,6 +158,8 @@ void GhostKart::update(int ticks)
     }
 
     Moveable::updatePosition();
+    if (gc->hasReplayTimeOverride())
+        snapSmoothedTransform();
     float dt = stk_config->ticks2Time(ticks);
     getKartModel()->update(dt, dt*(m_all_physic_info[idx].m_speed),
         m_all_physic_info[idx].m_steer, m_all_physic_info[idx].m_speed,
@@ -209,8 +219,15 @@ void GhostKart::update(int ticks)
         }
     }
 
-    m_collected_energy = (1- rd)*m_all_bonus_info[idx    ].m_nitro_amount
-                         +  rd  *m_all_bonus_info[idx + 1].m_nitro_amount;
+    if (idx + 1 < m_all_bonus_info.size())
+    {
+        m_collected_energy = (1 - rd) * m_all_bonus_info[idx].m_nitro_amount
+                           +      rd  * m_all_bonus_info[idx + 1].m_nitro_amount;
+    }
+    else if (!m_all_bonus_info.empty())
+    {
+        m_collected_energy = m_all_bonus_info.back().m_nitro_amount;
+    }
 
     // Graphical effects for nitro, zipper and skidding
     getKartGFX()->setGFXFromReplay(m_all_replay_events[idx].m_nitro_usage,

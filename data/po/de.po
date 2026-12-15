@@ -6709,3 +6709,67 @@ msgstr "Teilen"
 #: src/states_screens/race_result_gui.cpp:465
 msgid "Save PNG"
 msgstr "PNG speichern"
+
+#. I18N: Short lap tag in the post-race highlight lower-third banner
+#: src/replay/highlight_director.cpp:748
+#, c-format
+msgid "Lap %d"
+msgstr "Runde %d"
+
+#. I18N: Post-race highlight caption for a big jump
+#: src/replay/highlight_director.cpp:762
+msgid "Big Air"
+msgstr "Weiter Sprung"
+
+#. I18N: Post-race highlight caption for chained speed boosts
+#: src/replay/highlight_director.cpp:765
+msgid "Boost Chain"
+msgstr "Boost-Kette"
+
+#. I18N: Post-race highlight caption for an intense red-spark drift
+#: src/replay/highlight_director.cpp:768
+msgid "Power Drift"
+msgstr "Starker Drift"
+
+#. I18N: Post-race highlight caption when overtaking a ghost rival (%s = rival name)
+#: src/replay/highlight_director.cpp:773
+#, c-format
+msgid "Overtake - %s"
+msgstr "Überholmanöver - %s"
+
+#. I18N: Post-race highlight caption for overtaking a ghost rival
+#: src/replay/highlight_director.cpp:776
+msgid "Overtake"
+msgstr "Überholmanöver"
+
+#. I18N: Post-race highlight caption for wheel-to-wheel racing (%s = rival name)
+#: src/replay/highlight_director.cpp:781
+#, c-format
+msgid "Close Duel - %s"
+msgstr "Enges Duell - %s"
+
+#. I18N: Post-race highlight caption for wheel-to-wheel racing
+#: src/replay/highlight_director.cpp:784
+msgid "Close Duel"
+msgstr "Enges Duell"
+
+#. I18N: Post-race highlight caption for biggest time gain sector (%s = e.g. -0.42s)
+#: src/replay/highlight_director.cpp:790
+#, c-format
+msgid "Time Gain (%s)"
+msgstr "Zeitgewinn (%s)"
+
+#. I18N: Post-race highlight caption for a very close finish
+#: src/replay/highlight_director.cpp:794
+msgid "Photo Finish"
+msgstr "Fotofinish"
+
+#. I18N: Post-race highlight caption for crossing the finish line
+#: src/replay/highlight_director.cpp:797
+msgid "Finish Line"
+msgstr "Zieleinlauf"
+
+#. I18N: Post-race highlight caption for a fast clean section
+#: src/replay/highlight_director.cpp:801
+msgid "Top Speed"
+msgstr "Höchstgeschwindigkeit"

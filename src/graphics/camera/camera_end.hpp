@@ -24,6 +24,7 @@
 #include "graphics/camera/camera_normal.hpp"
 
 #include "utils/cpp2011.hpp"
+#include <vector>
 
 /**
   * Handles the end race camera. It inherits from CameraNormal to make
@@ -107,6 +108,7 @@ public:
 
     static void readEndCamera(const XMLNode &root);
     static void clearEndCameras();
+    static std::vector<Vec3> getStaticEndCameraPositions();
     virtual void update(float dt) OVERRIDE;
 };   // class CameraEnd
 

@@ -30,6 +30,7 @@
 
 #include "items/powerup_manager.hpp"    // For PowerupType
 #include "karts/abstract_kart.hpp"
+#include "replay/replay_base.hpp"
 #include "utils/cpp2011.hpp"
 #include "utils/no_copy.hpp"
 
@@ -178,6 +179,9 @@ protected:
 
     /** True if kart is flying (for debug purposes only). */
     bool m_flying;
+
+    /** True while HighlightDirector drives this kart visually from replay data. */
+    bool m_highlight_replay_mode;
 
     /** Set when hitting bubblegum */
     bool m_has_caught_nolok_bubblegum;
@@ -594,6 +598,17 @@ public:
     // ----------------------------------------------------------------------------------------
     virtual Stars* getStarsEffect() const OVERRIDE
                                                { return m_stars_effect.get(); }
+    // ------------------------------------------------------------------------
+    void setHighlightReplayMode(bool active);
+    // ------------------------------------------------------------------------
+    bool isHighlightReplayMode() const { return m_highlight_replay_mode; }
+    // ------------------------------------------------------------------------
+    void clearSkidMarks();
+    // ------------------------------------------------------------------------
+    void applyHighlightReplayFrame(float dt,
+                                   const btTransform& trans,
+                                   const ReplayBase::PhysicInfo& pi,
+                                   const ReplayBase::KartReplayEvent& kre);
     // ------------------------------------------------------------------------
     /** Return the confirmed finish ticks (sent by the server)
      *  indicating that this kart has really finished the race. */

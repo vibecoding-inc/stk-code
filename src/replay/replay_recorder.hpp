@@ -102,6 +102,23 @@ public:
 
     unsigned int getReplayVersion() const { return getCurrentReplayVersion(); }
     const uint64_t getLastUID() { return m_last_uid; }
+    bool isCompleteReplay() const { return m_complete_replay; }
+    bool isIncorrectReplay() const { return m_incorrect_replay; }
+    unsigned int getNumRecordedKarts() const
+                            { return (unsigned int)m_count_transforms.size(); }
+    unsigned int getTransformCount(unsigned int kart_index) const
+    {
+        return kart_index < m_count_transforms.size()
+             ? m_count_transforms[kart_index] : 0;
+    }
+    const std::vector<TransformEvent>& getTransformEvents(unsigned int kart_index) const
+                                         { return m_transform_events[kart_index]; }
+    const std::vector<PhysicInfo>& getPhysicInfo(unsigned int kart_index) const
+                                              { return m_physic_info[kart_index]; }
+    const std::vector<BonusInfo>& getBonusInfo(unsigned int kart_index) const
+                                               { return m_bonus_info[kart_index]; }
+    const std::vector<KartReplayEvent>& getKartReplayEvents(unsigned int kart_index) const
+                                        { return m_kart_replay_event[kart_index]; }
 
     /** Functions to encode and decode attahcments and item types,
         so that the stored value is independent from internal

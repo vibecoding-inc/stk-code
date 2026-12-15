@@ -66,6 +66,7 @@
 #include "race/highscore_manager.hpp"
 #include "race/history.hpp"
 #include "race/race_manager.hpp"
+#include "replay/highlight_director.hpp"
 #include "replay/replay_play.hpp"
 #include "replay/replay_recorder.hpp"
 #include "scriptengine/script_engine.hpp"
@@ -430,6 +431,7 @@ void World::initTeamArrows(AbstractKart* k)
  */
 void World::reset(bool restart)
 {
+    HighlightDirector::get()->reset();
     RewindManager::get()->reset();
 
     // If m_saved_race_gui is set, it means that the restart was done
@@ -736,7 +738,10 @@ World::~World()
     }
 
     if (m_process_type == PT_MAIN)
+    {
+        HighlightDirector::get()->reset();
         Weather::kill();
+    }
 
     m_karts.clear();
     if(RaceManager::get()->hasGhostKarts() || RaceManager::get()->isRecordingRace())
@@ -1278,6 +1283,20 @@ void World::update(int ticks)
     Track::getCurrentTrack()->getTrackObjectManager()->update(stk_config->ticks2Time(ticks));
     PROFILER_POP_CPU_MARKER();
 
+    // Post-race highlight reel for Time Trial / Daily (and Watch Best)
+    if (m_phase == RESULT_DISPLAY_PHASE &&
+        RaceManager::get()->isTimeTrialMode())
+    {
+        HighlightDirector::get()->tryStart();
+        if (HighlightDirector::get()->isPlaybackEngaged())
+        {
+            HighlightDirector::get()->update(stk_config->ticks2Time(ticks));
+            PROFILER_POP_CPU_MARKER();
+            updateTimeTargetSound();
+            return;
+        }
+    }
+
     PROFILER_PUSH_CPU_MARKER("World::update (Kart::upate)", 0x40, 0x7F, 0x00);
 
     // Update all the karts. This in turn will also update the controller,
@@ -1296,6 +1315,12 @@ void World::update(int ticks)
     }
     PROFILER_POP_CPU_MARKER();
     if(RaceManager::get()->isRecordingRace()) ReplayRecorder::get()->update(ticks);
+
+    if (HighlightDirector::get()->isActive() &&
+        !HighlightDirector::get()->isPlaybackEngaged())
+    {
+        HighlightDirector::get()->update(stk_config->ticks2Time(ticks));
+    }
 
     PROFILER_PUSH_CPU_MARKER("World::update (projectiles)", 0xa0, 0x7F, 0x00);
     ProjectileManager::get()->update(ticks);

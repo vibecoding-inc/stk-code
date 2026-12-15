@@ -58,6 +58,7 @@
 #include "network/protocols/client_lobby.hpp"
 #include "race/highscores.hpp"
 #include "race/highscore_manager.hpp"
+#include "replay/highlight_director.hpp"
 #include "replay/replay_play.hpp"
 #include "replay/replay_recorder.hpp"
 #include "scriptengine/property_animator.hpp"
@@ -1678,8 +1679,103 @@ void RaceResultGUI::renderGlobal(float dt)
     {
         displayPostRaceInfo();
     }
+
+    drawHighlightBanner();
 #endif
 }   // renderGlobal
+
+//-----------------------------------------------------------------------------
+/** Draws a subtle TV-broadcast lower-third banner ("Bauchbinde") describing
+ *  the active Time Trial highlight clip in the space above the bottom buttons.
+ *  Uses only drawn rectangles and plain localized text (no decorative Unicode).
+ */
+void RaceResultGUI::drawHighlightBanner()
+{
+#ifndef SERVER_ONLY
+    if (m_share_capture_pending)
+        return;
+
+    HighlightDirector* hd = HighlightDirector::get();
+    if (!hd || !hd->isPlaybackEngaged())
+        return;
+
+    const float alpha = hd->getBannerAlpha();
+    if (alpha <= 0.01f)
+        return;
+
+    GUIEngine::Widget* table = getWidget("result-table");
+    GUIEngine::Widget* ops   = getWidget("operations");
+    gui::ScalableFont* font  = GUIEngine::getSmallFont();
+    if (!table || !font)
+        return;
+
+    core::stringw lap_str = hd->getCurrentLapLabel();
+    core::stringw evt_str = hd->getCurrentEventLabel();
+    if (evt_str.empty())
+        return;
+
+    const core::dimension2du lap_dim = font->getDimension(lap_str.c_str());
+    const core::dimension2du evt_dim = font->getDimension(evt_str.c_str());
+    const int text_h = std::max(12, (int)std::max(lap_dim.Height, evt_dim.Height));
+
+    const int accent_w = 4;
+    const int pad_x    = std::max(8, (int)(text_h * 0.55f));
+    const int pad_y    = std::max(4, (int)(text_h * 0.24f));
+    const int div_gap  = std::max(8, (int)(text_h * 0.45f));
+    const int div_w    = 1;
+
+    const bool has_lap = !lap_str.empty();
+    int content_w = (int)evt_dim.Width;
+    if (has_lap)
+        content_w += (int)lap_dim.Width + div_gap + div_w + div_gap;
+
+    const int max_w = std::max(80, table->m_w);
+    const int box_w = std::min(max_w, accent_w + pad_x + content_w + pad_x);
+    const int box_h = text_h + 2 * pad_y;
+
+    const int band_top    = table->m_y + table->m_h;
+    const int band_bottom = ops ? ops->m_y : (band_top + box_h + 8);
+    const int box_x       = table->m_x;
+    const int box_y       = band_top + std::max(0, (band_bottom - band_top - box_h) / 2);
+
+    const core::rect<s32> bg_rect(box_x, box_y, box_x + box_w, box_y + box_h);
+    const core::rect<s32> accent_rect(box_x, box_y, box_x + accent_w, box_y + box_h);
+
+    const u32 bg_a     = (u32)(alpha * 185.0f);
+    const u32 accent_a = (u32)(alpha * 245.0f);
+    const u32 div_a    = (u32)(alpha * 115.0f);
+    const u32 lap_a    = (u32)(alpha * 215.0f);
+    const u32 evt_a    = (u32)(alpha * 255.0f);
+
+    GL32_draw2DRectangle(video::SColor(bg_a, 14, 20, 30), bg_rect);
+    GL32_draw2DRectangle(video::SColor(accent_a, 245, 190, 45), accent_rect);
+
+    int cursor_x = box_x + accent_w + pad_x;
+    const int text_y = box_y + pad_y;
+    const core::rect<s32> clip_rect(box_x + accent_w, box_y,
+                                    box_x + box_w - pad_x / 2, box_y + box_h);
+
+    if (has_lap)
+    {
+        core::rect<s32> lap_rect(cursor_x, text_y,
+                                 cursor_x + (int)lap_dim.Width + 4, text_y + text_h);
+        font->draw(lap_str, lap_rect, video::SColor(lap_a, 195, 210, 230),
+                   false, false, &clip_rect);
+        cursor_x += (int)lap_dim.Width + div_gap;
+
+        const int div_pad = std::max(2, text_h / 6);
+        core::rect<s32> div_rect(cursor_x, text_y + div_pad,
+                                 cursor_x + div_w, text_y + text_h - div_pad);
+        GL32_draw2DRectangle(video::SColor(div_a, 255, 255, 255), div_rect);
+        cursor_x += div_w + div_gap;
+    }
+
+    core::rect<s32> evt_rect(cursor_x, text_y,
+                             box_x + box_w - pad_x / 2, text_y + text_h);
+    font->draw(evt_str, evt_rect, video::SColor(evt_a, 255, 255, 255),
+               false, false, &clip_rect);
+#endif
+}   // drawHighlightBanner
 
 //-----------------------------------------------------------------------------
 /** Determine the layout and fields for the GP table based on the previous

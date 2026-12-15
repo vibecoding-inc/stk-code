@@ -187,6 +187,7 @@ Kart::Kart (const std::string& ident, unsigned int world_kart_id,
     m_terrain_sound          = NULL;
     m_last_sound_material    = NULL;
     m_previous_terrain_sound = NULL;
+    m_highlight_replay_mode  = false;
 }   // Kart
 
 // -----------------------------------------------------------------------------
@@ -313,6 +314,7 @@ Kart::~Kart()
  */
 void Kart::reset()
 {
+    m_highlight_replay_mode = false;
     if (m_flying && !isGhostKart())
     {
         m_flying = false;
@@ -3227,6 +3229,20 @@ SFXBase* Kart::getNextEmitter()
  */
 void Kart::updateGraphics(float dt)
 {
+    if (m_highlight_replay_mode)
+    {
+        Vec3 center_shift(0, m_graphical_y_offset, 0);
+        center_shift = getTrans().getBasis() * center_shift;
+        Moveable::updateGraphics(center_shift, btQuaternion(0, 0, 0, 1));
+        if (m_attachment)
+            m_attachment->updateGraphics(dt);
+#ifndef SERVER_ONLY
+        if (m_shadow)
+            m_shadow->update(false);
+#endif
+        return;
+    }
+
     /* (TODO: add back when properly done)
     for (int n = 0; n < SFXManager::NUM_CUSTOMS; n++)
     {
@@ -3398,6 +3414,97 @@ void Kart::updateGraphics(float dt)
     updateEngineSFX(dt);
     handleMaterialSFX();
 }   // updateGraphics
+
+// ----------------------------------------------------------------------------
+void Kart::clearSkidMarks()
+{
+#ifndef SERVER_ONLY
+    if (m_skidmarks)
+        m_skidmarks->reset();
+#endif
+}   // clearSkidMarks
+
+// ----------------------------------------------------------------------------
+void Kart::setHighlightReplayMode(bool active)
+{
+    if (m_highlight_replay_mode == active)
+        return;
+
+    m_highlight_replay_mode = active;
+    if (active)
+    {
+        if (m_engine_sound)
+            m_engine_sound->stop();
+        if (m_skid_sound)
+            m_skid_sound->stop();
+        if (m_nitro_sound)
+            m_nitro_sound->stop();
+        if (m_terrain_sound)
+            m_terrain_sound->stop();
+        clearSkidMarks();
+        if (m_body)
+        {
+            m_body->setLinearVelocity(btVector3(0.0f, 0.0f, 0.0f));
+            m_body->setAngularVelocity(btVector3(0.0f, 0.0f, 0.0f));
+        }
+        if (m_kart_model)
+            m_kart_model->setAnimation(KartModel::AF_DEFAULT);
+        m_is_jumping = false;
+        if (m_node)
+            m_node->setVisible(true);
+    }
+}   // setHighlightReplayMode
+
+// ----------------------------------------------------------------------------
+void Kart::applyHighlightReplayFrame(float dt,
+                                     const btTransform& trans,
+                                     const ReplayBase::PhysicInfo& pi,
+                                     const ReplayBase::KartReplayEvent& kre)
+{
+    setXYZ(trans.getOrigin());
+    setRotation(trans.getRotation());
+    Moveable::updatePosition();
+    snapSmoothedTransform();
+    m_speed = pi.m_speed;
+
+    if (m_vehicle)
+    {
+        for (int w = 0; w < 4 && w < m_vehicle->getNumWheels(); w++)
+            m_vehicle->getWheelInfo(w).m_raycastInfo.m_suspensionLength =
+                pi.m_suspension_length[w];
+    }
+
+    if (m_kart_model)
+    {
+        m_kart_model->update(dt, dt * pi.m_speed, pi.m_steer, pi.m_speed,
+                             /*lean*/0.0f);
+    }
+
+    if (m_kart_gfx)
+    {
+        m_kart_gfx->setGFXFromReplay(kre.m_nitro_usage,
+                                     kre.m_zipper_usage,
+                                     kre.m_skidding_effect,
+                                     kre.m_red_skidding);
+        m_kart_gfx->update(dt);
+    }
+
+    Vec3 front(0, 0, getKartLength() * 0.5f);
+    m_xyz_front = getTrans()(front);
+
+    if (kre.m_jumping && !m_is_jumping)
+    {
+        m_is_jumping = true;
+        if (m_kart_model)
+            m_kart_model->setAnimation(KartModel::AF_JUMP_START);
+    }
+    else if (!kre.m_jumping && m_is_jumping)
+    {
+        m_is_jumping = false;
+        if (m_kart_model)
+            m_kart_model->setAnimation(KartModel::AF_DEFAULT);
+    }
+}   // applyHighlightReplayFrame
 
 // ----------------------------------------------------------------------------
 btQuaternion Kart::getVisualRotation() const

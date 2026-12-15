@@ -43,6 +43,12 @@ private:
     /** The list of the times at which the events of kart were reached. */
     std::vector<float> m_all_times;
 
+    /** When true, update() scrubs to m_replay_time_override via binary search
+     *  instead of following World::getTime() monotonically. */
+    bool m_use_replay_time_override;
+
+    float m_replay_time_override;
+
 public:
              GhostController(AbstractKart *kart, core::stringw display_name);
     virtual ~GhostController() {};
@@ -68,14 +74,38 @@ public:
 
     void         addReplayTime(float time);
     // ------------------------------------------------------------------------
+    void         setReplayTimeOverride(float t)
+    {
+        m_use_replay_time_override = true;
+        m_replay_time_override = t;
+    }
+    // ------------------------------------------------------------------------
+    void         clearReplayTimeOverride()
+    {
+        m_use_replay_time_override = false;
+        m_replay_time_override = 0.0f;
+    }
+    // ------------------------------------------------------------------------
+    bool         hasReplayTimeOverride() const
+                                         { return m_use_replay_time_override; }
+    // ------------------------------------------------------------------------
+    const std::vector<float>& getAllTimes() const       { return m_all_times; }
+    // ------------------------------------------------------------------------
     bool         isReplayEnd() const
                          { return m_current_index + 1 >= m_all_times.size(); }
     // ------------------------------------------------------------------------
     float        getReplayDelta() const
     {
         assert(m_current_index < m_all_times.size());
-        return ((m_current_time - m_all_times[m_current_index]) /
-            (m_all_times[m_current_index + 1] - m_all_times[m_current_index]));
+        if (m_current_index + 1 >= m_all_times.size())
+            return 0.0f;
+        float denom = m_all_times[m_current_index + 1] - m_all_times[m_current_index];
+        if (denom <= 0.0f)
+            return 0.0f;
+        float rd = (m_current_time - m_all_times[m_current_index]) / denom;
+        if (rd < 0.0f) return 0.0f;
+        if (rd > 1.0f) return 1.0f;
+        return rd;
     }
     // ------------------------------------------------------------------------
     unsigned int getCurrentReplayIndex() const

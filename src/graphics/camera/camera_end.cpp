@@ -21,7 +21,11 @@
 #include "config/user_config.hpp"
 #include "karts/abstract_kart.hpp"
 #include "race/race_manager.hpp"
+#include "replay/highlight_director.hpp"
 #include "tracks/drive_graph.hpp"
+
+#include <algorithm>
+#include <cmath>
 
 #include "ICameraSceneNode.h"
 
@@ -71,6 +75,19 @@ void CameraEnd::clearEndCameras()
 }   // clearEndCameras
 
 //-----------------------------------------------------------------------------
+std::vector<Vec3> CameraEnd::getStaticEndCameraPositions()
+{
+    std::vector<Vec3> positions;
+    positions.reserve(m_end_cameras.size());
+    for (unsigned int i = 0; i < (unsigned int)m_end_cameras.size(); i++)
+    {
+        if (m_end_cameras[i].m_type == EndCameraInformation::EC_STATIC_FOLLOW_KART)
+            positions.push_back(m_end_cameras[i].m_position);
+    }
+    return positions;
+}   // getStaticEndCameraPositions
+
+//-----------------------------------------------------------------------------
 /** Reads the information about the end camera. This information is shared
  *  between all cameras, so this is a static function.
  *  \param node The XML node containing all end camera informations
@@ -106,6 +123,45 @@ void CameraEnd::update(float dt)
 {
     Camera::update(dt);
     m_camera->setNearValue(1.0f);
+
+    HighlightDirector* hd = HighlightDirector::get();
+    if (hd && hd->isPlaybackEngaged() && m_kart)
+    {
+        const HighlightDirector::HighlightClip* clip = hd->getCurrentClip();
+        const bool just_cut = hd->consumeCameraCut();
+        if (clip)
+        {
+            if (clip->m_camera_style == HighlightDirector::CAM_TRACKSIDE_TV)
+            {
+                m_camera->setUpVector(core::vector3df(0.0f, 1.0f, 0.0f));
+                m_camera->setPosition(clip->m_camera_pos.toIrrVector());
+                const core::vector3df& cp = m_camera->getPosition();
+                const Vec3&            kp = m_kart->getSmoothedXYZ();
+                float dist = std::max(2.0f, (cp - kp.toIrrVector()).getLength());
+                float fov  = 6.0f * atan2(m_kart->getKartLength(), dist);
+                fov = std::max(0.38f, std::min(1.15f, fov));
+                m_camera->setFOV(fov);
+                m_camera->setTarget(kp.toIrrVector());
+                return;
+            }
+            else
+            {
+                if (just_cut)
+                {
+                    setMode(Camera::CM_NORMAL);
+                    setFoV();
+                    m_camera->setUpVector(core::vector3df(0.0f, 1.0f, 0.0f));
+                }
+                float above_kart, cam_angle, side_way, distance, cam_roll_angle;
+                bool  smoothing;
+                getCameraSettings(&above_kart, &cam_angle, &side_way,
+                                  &distance, &smoothing, &cam_roll_angle);
+                positionCamera(dt, above_kart, cam_angle, side_way, distance,
+                               just_cut ? false : smoothing, cam_roll_angle);
+                return;
+            }
+        }
+    }
 
     // First test if the kart is close enough to the next end camera, and
     // if so activate it.

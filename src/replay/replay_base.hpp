@@ -34,7 +34,7 @@ class ReplayBase : public NoCopy
     // Needs access to KartReplayEvent
     friend class GhostKart;
 
-protected:
+public:
     /** Stores a transform event, i.e. a position and rotation of a kart
      *  at a certain time. */
     struct TransformEvent
@@ -96,6 +96,8 @@ protected:
         /** True if the kart recorded is jumping. */
         bool        m_jumping;
     };   // KartReplayEvent
+
+protected:
 
     // ------------------------------------------------------------------------
     FILE *openReplayFile(bool writeable, bool full_path = false, int replay_file_number=1);

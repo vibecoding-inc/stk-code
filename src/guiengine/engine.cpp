@@ -691,6 +691,7 @@ namespace GUIEngine
 #include "modes/demo_world.hpp"
 #include "modes/cutscene_world.hpp"
 #include "modes/world.hpp"
+#include "replay/highlight_director.hpp"
 #include "states_screens/race_gui_overworld.hpp"
 #include "tips/tips_manager.hpp"
 #include "utils/debug.hpp"
@@ -1339,6 +1340,21 @@ namespace GUIEngine
         }
 
         g_driver->enableMaterial2D();
+
+        // Fade-through-black strictly behind RaceResultGUI during highlight cuts
+        if (!is_loading && World::getWorld() != NULL)
+        {
+            float fade_alpha = HighlightDirector::get()->getFadeAlpha();
+            if (fade_alpha > 0.001f)
+            {
+                u32 a = (u32)(std::min(1.0f, fade_alpha) * 255.0f);
+                GL32_draw2DRectangle(
+                    video::SColor(a, 0, 0, 0),
+                    core::rect<s32>(0, 0,
+                                    (s32)screen_size.Width,
+                                    (s32)screen_size.Height));
+            }
+        }
 
         if (gamestate == MENU || gamestate == INGAME_MENU)
         {
