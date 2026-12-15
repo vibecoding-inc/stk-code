@@ -3,8 +3,8 @@
 // Handles:
 //   - Type 1: PING (Discord endpoint verification)
 //   - Type 4: APPLICATION_COMMAND_AUTOCOMPLETE (/timetrial track autocomplete)
-//   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel)
-//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>)
+//   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel, /leaderboard)
+//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>, tt:dlb:..., tt:dlb_me:...)
 
 import { verify_discord_signature } from "./discord-verify.mjs";
 import {
@@ -35,6 +35,15 @@ import {
   build_challenge_embed,
   build_challenge_components,
 } from "./time-trials.mjs";
+import {
+  resolve_period_input,
+  normalize_leaderboard_view,
+  query_daily_leaderboard_scope,
+  build_daily_leaderboard_embed,
+  build_daily_leaderboard_components,
+  build_daily_personal_stats_embed,
+  parse_daily_leaderboard_custom_id,
+} from "./daily-leaderboard.mjs";
 
 const INTERACTION_TYPE = {
   PING: 1,
@@ -46,6 +55,7 @@ const INTERACTION_TYPE = {
 const RESPONSE_TYPE = {
   PONG: 1,
   CHANNEL_MESSAGE_WITH_SOURCE: 4,
+  UPDATE_MESSAGE: 7,
   APPLICATION_COMMAND_AUTOCOMPLETE_RESULT: 8,
   LAUNCH_ACTIVITY: 12,
 };
@@ -321,12 +331,17 @@ export async function handleInteractions({
     });
   }
 
-  // 3. Slash commands: /timetrial, /daily, /daily-channel
+  // 3. Slash commands: /timetrial, /daily, /daily-channel, /leaderboard
   if (interaction.type === INTERACTION_TYPE.APPLICATION_COMMAND) {
     let data = interaction.data || {};
     let cmd_name = data.name;
 
-    if (cmd_name !== "timetrial" && cmd_name !== "daily" && cmd_name !== "daily-channel") {
+    if (
+      cmd_name !== "timetrial" &&
+      cmd_name !== "daily" &&
+      cmd_name !== "daily-channel" &&
+      cmd_name !== "leaderboard"
+    ) {
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
         data: {content: "Unknown command.", flags: 64},
@@ -359,6 +374,53 @@ export async function handleInteractions({
       guild_avatar: user.guild_avatar,
       update_guild_profile: scope.scope_type === "guild",
     }, now);
+
+    // --- /leaderboard ---
+    if (cmd_name === "leaderboard") {
+      let raw_period = get_option(data.options, "period");
+      let resolved = resolve_period_input(raw_period, now);
+      if (!resolved.ok) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: resolved.error, flags: 64},
+        });
+      }
+      let view = normalize_leaderboard_view(get_option(data.options, "view"));
+      let is_user_install_only = Boolean(
+        interaction.authorizing_integration_owners &&
+        !interaction.authorizing_integration_owners["0"]
+      );
+
+      let stats = await query_verified_leaderboard({
+        env,
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        wait_ms: verify_wait_ms,
+        skip_verify: is_user_install_only,
+        ctx,
+        now_ms: now,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_leaderboard_scope(env.TIME_TRIALS_DB, {
+            scope_type: scope.scope_type,
+            scope_id: scope.scope_id,
+            period: resolved.period,
+            now_ms: now,
+          }),
+      });
+
+      return json_response({
+        type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: {
+          embeds: [build_daily_leaderboard_embed(stats, {view})],
+          components: build_daily_leaderboard_components({
+            period: resolved.period,
+            view,
+            current_month: stats.current_month,
+          }),
+        },
+      });
+    }
 
     // --- /daily-channel ---
     if (cmd_name === "daily-channel") {
@@ -852,9 +914,89 @@ export async function handleInteractions({
     });
   }
 
-  // 4. Button clicks: Yesterday's Results (ephemeral) or Play Time Trial / Play Daily (LAUNCH_ACTIVITY)
+  // 4. Button clicks: Daily Leaderboard tabs/stats, Yesterday's Results, or Play/Watch (LAUNCH_ACTIVITY)
   if (interaction.type === INTERACTION_TYPE.MESSAGE_COMPONENT) {
     let custom_id = String((interaction.data && interaction.data.custom_id) || "");
+
+    let dlb_action = parse_daily_leaderboard_custom_id(custom_id);
+    if (dlb_action) {
+      let now = now_ms;
+      if (!env.TIME_TRIALS_DB) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Time Trials database is not configured yet.", flags: 64},
+        });
+      }
+      let user = get_interaction_user(interaction);
+      let scope = get_interaction_scope(interaction);
+      if (!user || !scope) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Could not determine Discord user or channel context.", flags: 64},
+        });
+      }
+
+      await upsert_user(env.TIME_TRIALS_DB, user, now);
+      await ensure_scope_member(env.TIME_TRIALS_DB, {
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        user_id: user.user_id,
+        guild_nick: user.guild_nick,
+        guild_avatar: user.guild_avatar,
+        update_guild_profile: scope.scope_type === "guild",
+      }, now);
+
+      let is_user_install_only = Boolean(
+        interaction.authorizing_integration_owners &&
+        !interaction.authorizing_integration_owners["0"]
+      );
+      let stats = await query_verified_leaderboard({
+        env,
+        scope_type: scope.scope_type,
+        scope_id: scope.scope_id,
+        wait_ms: verify_wait_ms,
+        skip_verify: is_user_install_only,
+        ctx,
+        now_ms: now,
+        fetch_impl,
+        query_fn: () =>
+          query_daily_leaderboard_scope(env.TIME_TRIALS_DB, {
+            scope_type: scope.scope_type,
+            scope_id: scope.scope_id,
+            period: dlb_action.period,
+            now_ms: now,
+          }),
+      });
+
+      if (dlb_action.action === "my_stats") {
+        let fallback_name = user.guild_nick || user.display_name || user.username || "Player";
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            embeds: [build_daily_personal_stats_embed(stats, user.user_id, fallback_name)],
+            flags: 64, // Ephemeral
+          },
+        });
+      }
+
+      return json_response({
+        type: RESPONSE_TYPE.UPDATE_MESSAGE,
+        data: {
+          embeds: [
+            build_daily_leaderboard_embed(stats, {
+              view: dlb_action.view,
+              is_final_recap: dlb_action.recap_only,
+            }),
+          ],
+          components: build_daily_leaderboard_components({
+            period: dlb_action.period,
+            view: dlb_action.view,
+            current_month: stats.current_month,
+            recap_only: dlb_action.recap_only,
+          }),
+        },
+      });
+    }
 
     if (custom_id.startsWith("tt:daily_results:")) {
       let day_key = custom_id.slice("tt:daily_results:".length).trim();

@@ -18,6 +18,12 @@ import {
   edit_message_via_bot,
   send_message_via_bot,
 } from "./time-trials.mjs";
+import {
+  DAILY_EPOCH_MONTH,
+  query_daily_leaderboard_scope,
+  build_daily_leaderboard_embed,
+  build_daily_leaderboard_components,
+} from "./daily-leaderboard.mjs";
 
 export async function handleDailyCron({
   env,
@@ -46,14 +52,17 @@ export async function handleDailyCron({
 
   let subs = (subs_result && subs_result.results) || [];
   if (subs.length === 0) {
-    return {today, processed: 0, posted: 0, recaps: 0, errors: 0};
+    return {today, processed: 0, posted: 0, recaps: 0, monthly_recaps: 0, errors: 0};
   }
 
   let today_cfg = await generate_daily_challenge(today);
   let yesterday_cfg = await generate_daily_challenge(yesterday);
+  let prev_month = yesterday.slice(0, 7);
+  let is_month_rollover = today.endsWith("-01") && prev_month >= DAILY_EPOCH_MONTH;
 
   let posted = 0;
   let recaps = 0;
+  let monthly_recaps = 0;
   let errors = 0;
 
   for (let sub of subs) {
@@ -170,6 +179,56 @@ export async function handleDailyCron({
           fetch_impl,
         });
         if (recap_msg) recaps++;
+      }
+
+      // 3b. On the 1st of a new month (Europe/Vienna), post the previous month's
+      //     final Daily Championship recap if at least 1 completed Daily had runs.
+      if (is_month_rollover) {
+        try {
+          let monthly_stats = await query_verified_leaderboard({
+            env,
+            scope_type,
+            scope_id,
+            ttl_ms: 0,
+            now_ms,
+            fetch_impl,
+            query_fn: () =>
+              query_daily_leaderboard_scope(env.TIME_TRIALS_DB, {
+                scope_type,
+                scope_id,
+                period: prev_month,
+                now_ms,
+              }),
+          });
+          if (monthly_stats.completed_days > 0 && monthly_stats.completed_entries.length > 0) {
+            let monthly_msg = await send_message_via_bot({
+              bot_token: env.DISCORD_BOT_TOKEN,
+              channel_id,
+              payload: {
+                embeds: [
+                  build_daily_leaderboard_embed(monthly_stats, {
+                    view: "pts",
+                    is_final_recap: true,
+                  }),
+                ],
+                components: build_daily_leaderboard_components({
+                  period: prev_month,
+                  view: "pts",
+                  current_month: monthly_stats.current_month,
+                  recap_only: true,
+                }),
+              },
+              fetch_impl,
+            });
+            if (monthly_msg) monthly_recaps++;
+          }
+        }
+        catch (err) {
+          console.warn(
+            `Daily cron monthly recap failed for guild ${scope_id} (${prev_month}):`,
+            err && err.message ? err.message : err
+          );
+        }
       }
 
       // 4. Create and post today's new Daily Challenge.
@@ -328,6 +387,7 @@ export async function handleDailyCron({
     processed: subs.length,
     posted,
     recaps,
+    monthly_recaps,
     errors,
   };
 }

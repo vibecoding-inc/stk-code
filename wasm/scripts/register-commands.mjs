@@ -100,6 +100,32 @@ export const COMMANDS = [
       },
     ],
   },
+  {
+    name: "leaderboard",
+    description: "View monthly and all-time Daily Time Trial standings",
+    type: 1, // CHAT_INPUT
+    integration_types: [0, 1], // GUILD_INSTALL, USER_INSTALL
+    contexts: [0, 1, 2], // GUILD, BOT_DM, PRIVATE_CHANNEL
+    options: [
+      {
+        name: "period",
+        description: "Timeframe: this_month, last_month, all, or YYYY-MM (default: this month)",
+        type: 3, // STRING
+        required: false,
+      },
+      {
+        name: "view",
+        description: "Standings view (default: Points)",
+        type: 3, // STRING
+        required: false,
+        choices: [
+          {name: "Points", value: "pts"},
+          {name: "Wins & Pace", value: "wins"},
+          {name: "Streaks", value: "streak"},
+        ],
+      },
+    ],
+  },
 ];
 
 export async function register_commands({
