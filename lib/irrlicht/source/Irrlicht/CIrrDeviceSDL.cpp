@@ -1125,6 +1125,16 @@ bool CIrrDeviceSDL::run()
 			{
 				if (SDL_event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
 				{
+#ifdef __EMSCRIPTEN__
+					if (EM_ASM_INT({
+						return (globalThis.stkViewport &&
+							typeof globalThis.stkViewport.isSuspended === "function" &&
+							globalThis.stkViewport.isSuspended()) ? 1 : 0;
+					}))
+					{
+						break;
+					}
+#endif
 					handleNewSize(SDL_event.window.data1, SDL_event.window.data2);
 				}
 				else if (SDL_event.window.event == SDL_WINDOWEVENT_MINIMIZED)

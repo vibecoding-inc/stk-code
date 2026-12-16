@@ -159,7 +159,7 @@ test("handleTelemetry truncates oversized messages", {concurrency: false}, async
   }
 });
 
-test("handleTelemetry clamps the batch to the max entry count", {concurrency: false}, async () => {
+test("handleTelemetry clamps the batch to the max entry count and caps Analytics Engine writes at 25", {concurrency: false}, async () => {
   let {env, writes} = make_env();
   let cap = capture_console();
   try {
@@ -167,10 +167,41 @@ test("handleTelemetry clamps the batch to the max entry count", {concurrency: fa
     for (let i = 0; i < 250; i++) {
       entries.push({ts: i, level: "log", source: "console", message: `m${i}`});
     }
+    // Put a high-priority perf entry and an error entry beyond index 25 to
+    // verify they are prioritized into Analytics Engine's 25-point budget.
+    entries[40] = {ts: 40, level: "error", source: "error", message: "critical-err"};
+    entries[60] = {
+      ts: 60,
+      level: "warn",
+      source: "perf",
+      message: "[perf] spike",
+      metrics: {
+        phase: "race",
+        track_ident: "gran_paradiso_island",
+        reason: "engine_spike",
+        cpu_ms_max: 312.5,
+        render_ms_max: 305.1,
+        end_scene_ms: 289.5,
+        draw_all_ms: 12.6,
+        resize_ms: 0.2,
+        did_resize: false,
+      },
+    };
     let request = telemetry_request({session: "s", meta: {}, entries});
     let response = await handleTelemetry({request, env, ctx: {}});
     assert.equal(response.status, 204);
-    assert.equal(writes.length, 100);
+    assert.equal(writes.length, 25);
+    assert.equal(cap.calls.log.length + cap.calls.warn.length + cap.calls.error.length, 100);
+    let written_messages = writes.map((w) => w.blobs[2]);
+    assert.ok(written_messages.includes("critical-err"));
+    assert.ok(written_messages.includes("[perf] spike"));
+    let perf_echo = cap.calls.warn.find((args) => args[0] && args[0].reason === "engine_spike");
+    assert.ok(perf_echo);
+    assert.equal(perf_echo[0].cpu_ms_max, 312.5);
+    assert.equal(perf_echo[0].render_ms_max, 305.1);
+    assert.equal(perf_echo[0].end_scene_ms, 289.5);
+    assert.equal(perf_echo[0].draw_all_ms, 12.6);
+    assert.equal(perf_echo[0].did_resize, false);
   }
   finally {
     cap.restore();

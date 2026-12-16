@@ -11,6 +11,9 @@
 let CONSOLE_LEVELS = ["log", "info", "warn", "error"];
 let KNOWN_LEVELS = ["log", "info", "warn", "error"];
 let KNOWN_SOURCES = ["engine", "console", "error", "perf"];
+// Cloudflare Workers Analytics Engine caps writeDataPoint() at 25 data points
+// per Worker invocation, so keep each POST batch at <= 25 entries.
+const DEFAULT_MAX_BATCH_ENTRIES = 25;
 
 function safe_stringify(value) {
   if (typeof value === "string") return value;
@@ -53,12 +56,17 @@ export function init_telemetry({
   clear_interval,
   endpoint,
   max_entries,
+  max_batch_size,
 } = {}) {
   let scope = global_scope || (typeof globalThis !== "undefined" ? globalThis : {});
   let console_target = console_impl || scope.console || {};
   let timestamp = typeof now === "function" ? now : () => Date.now();
   let interval_ms = typeof flush_interval_ms === "number" ? flush_interval_ms : 5000;
-  let buffer_cap = typeof max_entries === "number" ? max_entries : 100;
+  let buffer_cap = typeof max_entries === "number" ? max_entries : DEFAULT_MAX_BATCH_ENTRIES;
+  let batch_limit =
+    typeof max_batch_size === "number" && max_batch_size > 0
+      ? Math.floor(max_batch_size)
+      : Math.max(1, Math.min(DEFAULT_MAX_BATCH_ENTRIES, buffer_cap));
   let target_url = endpoint || "/api/telemetry";
 
   let start_timer =
@@ -156,46 +164,53 @@ export function init_telemetry({
     return {...dynamic, ...enriched};
   }
 
+  function send_batch(entries, meta) {
+    let payload = {
+      session,
+      meta,
+      entries,
+    };
+    let body = JSON.stringify(payload);
+
+    let sent = false;
+    if (beacon) {
+      try {
+        let blob = typeof Blob !== "undefined"
+          ? new Blob([body], {type: "application/json"})
+          : body;
+        sent = beacon(target_url, blob) === true;
+      }
+      catch {
+        sent = false;
+      }
+    }
+
+    if (!sent && fetcher) {
+      try {
+        let result = fetcher(target_url, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body,
+          keepalive: true,
+        });
+        // Swallow async rejections so a failed send never surfaces.
+        if (result && typeof result.catch === "function") {
+          result.catch(() => {});
+        }
+      }
+      catch {}
+    }
+  }
+
   function flush() {
     try {
       if (buffer.length === 0) return;
       let entries = buffer;
       buffer = [];
+      let meta = build_meta();
 
-      let payload = {
-        session,
-        meta: build_meta(),
-        entries,
-      };
-      let body = JSON.stringify(payload);
-
-      let sent = false;
-      if (beacon) {
-        try {
-          let blob = typeof Blob !== "undefined"
-            ? new Blob([body], {type: "application/json"})
-            : body;
-          sent = beacon(target_url, blob) === true;
-        }
-        catch {
-          sent = false;
-        }
-      }
-
-      if (!sent && fetcher) {
-        try {
-          let result = fetcher(target_url, {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body,
-            keepalive: true,
-          });
-          // Swallow async rejections so a failed send never surfaces.
-          if (result && typeof result.catch === "function") {
-            result.catch(() => {});
-          }
-        }
-        catch {}
+      for (let i = 0; i < entries.length; i += batch_limit) {
+        send_batch(entries.slice(i, i + batch_limit), meta);
       }
     }
     catch {}

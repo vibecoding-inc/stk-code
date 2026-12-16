@@ -87,7 +87,9 @@ test("create_viewport_tracker detects resize events and writes CSS metrics into 
   assert.equal(tracker.consumeIfDirty(buf, 0), 0);
 
   // While suspended (e.g. PIP mode), resizes are held back until resumed.
+  assert.equal(tracker.isSuspended(), false);
   tracker.setSuspended(true);
+  assert.equal(tracker.isSuspended(), true);
   scope.innerWidth = 240;
   scope.innerHeight = 135;
   listeners.resize();
@@ -97,6 +99,7 @@ test("create_viewport_tracker detects resize events and writes CSS metrics into 
   scope.innerWidth = 1440;
   scope.innerHeight = 900;
   tracker.setSuspended(false);
+  assert.equal(tracker.isSuspended(), false);
   assert.equal(tracker.consumeIfDirty(buf, 0), 1);
   assert.equal(buf[0], 1440);
   assert.equal(buf[1], 900);

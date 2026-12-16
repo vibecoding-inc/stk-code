@@ -58,6 +58,7 @@ private:
     double    m_perf_cpu_ms_sum;
     double    m_perf_cpu_ms_max;
     double    m_perf_render_ms_sum;
+    double    m_perf_render_ms_max;
     double    m_perf_physics_ms_sum;
     uint32_t  m_perf_steps_sum;
     int       m_perf_steps_max;

@@ -141,6 +141,26 @@ public:
         float power;
     };
 
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    struct WasmFrameTiming
+    {
+        double resize_ms      = 0.0;
+        double begin_scene_ms = 0.0;
+        double draw_all_ms    = 0.0;
+        double race_gui_ms    = 0.0;
+        double gui_ms         = 0.0;
+        double end_scene_ms   = 0.0;
+        bool   did_resize     = false;
+
+        void reset()
+        {
+            resize_ms = begin_scene_ms = draw_all_ms = 0.0;
+            race_gui_ms = gui_ms = end_scene_ms = 0.0;
+            did_resize = false;
+        }
+    };
+#endif
+
     video::SColorf getAmbientLight() const;
 
 
@@ -188,6 +208,9 @@ private:
     std::vector<LightNode *> m_lights;
 
     std::vector<BloomData> m_forcedbloom;
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    WasmFrameTiming m_wasm_frame_timing;
+#endif
 
     std::vector<scene::ISceneNode *> m_background;
 
@@ -544,6 +567,12 @@ public:
     u32 getDefaultFramebuffer() const;
     // ------------------------------------------------------------------------
     void handleWindowResize();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    // ------------------------------------------------------------------------
+    WasmFrameTiming& getWasmFrameTiming() { return m_wasm_frame_timing; }
+    // ------------------------------------------------------------------------
+    const WasmFrameTiming& getWasmFrameTiming() const { return m_wasm_frame_timing; }
+#endif
 };   // IrrDriver
 
 extern IrrDriver *irr_driver;

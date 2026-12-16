@@ -15,6 +15,11 @@
 // point. We stay well under those limits: a handful of low-cardinality blobs
 // plus a single truncated message, indexed by the session id.
 const MAX_ENTRIES_PER_BATCH = 100;
+// Cloudflare Workers Analytics Engine caps writeDataPoint() at 25 calls per
+// invocation. Normal clients send <= 25 entries per POST; if an older or noisy
+// client sends more, prioritize perf/error/warn entries so high-value telemetry
+// is never dropped by the runtime cap.
+const MAX_ANALYTICS_POINTS_PER_INVOCATION = 25;
 const MAX_MESSAGE_BYTES = 2048;
 const MAX_META_FIELD_LENGTH = 256;
 
@@ -119,6 +124,7 @@ export async function handleTelemetry({request, env, ctx}) {
   let telemetry = env && env.TELEMETRY;
   let can_write = telemetry && typeof telemetry.writeDataPoint === "function";
 
+  let normalized = [];
   for (let entry of entries) {
     if (!entry || typeof entry !== "object") continue;
     let level = coerce_level(entry.level);
@@ -129,8 +135,34 @@ export async function handleTelemetry({request, env, ctx}) {
       source === "perf" && entry.metrics && typeof entry.metrics === "object" && !Array.isArray(entry.metrics)
         ? entry.metrics
         : null;
+    normalized.push({level, source, message, original_ts, metrics});
+  }
 
-    if (can_write) {
+  let ae_indices = new Set();
+  if (can_write) {
+    if (normalized.length <= MAX_ANALYTICS_POINTS_PER_INVOCATION) {
+      for (let i = 0; i < normalized.length; i++) ae_indices.add(i);
+    }
+    else {
+      // Reserve Analytics Engine slots for perf/error/warn first, then fill
+      // remaining slots in original order.
+      let priority = (item) => {
+        if (item.source === "perf" || item.source === "error" || item.level === "error") return 0;
+        if (item.level === "warn") return 1;
+        return 2;
+      };
+      let ranked = normalized.map((item, idx) => ({idx, p: priority(item)}));
+      ranked.sort((a, b) => (a.p - b.p) || (a.idx - b.idx));
+      for (let i = 0; i < Math.min(MAX_ANALYTICS_POINTS_PER_INVOCATION, ranked.length); i++) {
+        ae_indices.add(ranked[i].idx);
+      }
+    }
+  }
+
+  for (let i = 0; i < normalized.length; i++) {
+    let {level, source, message, original_ts, metrics} = normalized[i];
+
+    if (can_write && ae_indices.has(i)) {
       try {
         let blobs = [
           level,
@@ -209,6 +241,12 @@ export async function handleTelemetry({request, env, ctx}) {
       if (metrics.ft_p95_ms !== undefined) line.ft_p95_ms = finite_or(metrics.ft_p95_ms, 0);
       if (metrics.dt_ms !== undefined) line.dt_ms = finite_or(metrics.dt_ms, 0);
       if (metrics.cpu_ms_avg !== undefined) line.cpu_ms_avg = finite_or(metrics.cpu_ms_avg, 0);
+      if (metrics.cpu_ms_max !== undefined) line.cpu_ms_max = finite_or(metrics.cpu_ms_max, 0);
+      if (metrics.render_ms_max !== undefined) line.render_ms_max = finite_or(metrics.render_ms_max, 0);
+      if (metrics.end_scene_ms !== undefined) line.end_scene_ms = finite_or(metrics.end_scene_ms, 0);
+      if (metrics.draw_all_ms !== undefined) line.draw_all_ms = finite_or(metrics.draw_all_ms, 0);
+      if (metrics.resize_ms !== undefined) line.resize_ms = finite_or(metrics.resize_ms, 0);
+      if (metrics.did_resize !== undefined) line.did_resize = Boolean(metrics.did_resize);
       if (metrics.track_load_ms !== undefined) line.track_load_ms = finite_or(metrics.track_load_ms, 0);
       if (metrics.enet_rtt_ms !== undefined) line.enet_rtt_ms = finite_or(metrics.enet_rtt_ms, 0);
     }

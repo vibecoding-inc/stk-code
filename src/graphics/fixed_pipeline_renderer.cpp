@@ -27,6 +27,9 @@
 
 #include <ISceneManager.h>
 #include <IVideoDriver.h>
+#ifdef __EMSCRIPTEN__
+#include <chrono>
+#endif
 
 void FixedPipelineRenderer::onLoadWorld()
 {
@@ -42,15 +45,34 @@ void FixedPipelineRenderer::onUnloadWorld()
 void FixedPipelineRenderer::render(float dt, bool is_loading)
 {    
     World *world = World::getWorld(); // Never NULL.
+#ifdef __EMSCRIPTEN__
+    auto elapsed_ms = [](const std::chrono::steady_clock::time_point& start) -> double {
+        auto dur = std::chrono::steady_clock::now() - start;
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(dur).count() / 1e6;
+    };
+    auto& wasm_timing = irr_driver->getWasmFrameTiming();
+    auto t_begin = std::chrono::steady_clock::now();
+#endif
 
     irr_driver->getVideoDriver()->beginScene(/*backBuffer clear*/ true, 
                                              /*zBuffer*/ true,
                                              irr_driver->getClearColor());
+#ifdef __EMSCRIPTEN__
+    if (!is_loading)
+        wasm_timing.begin_scene_ms += elapsed_ms(t_begin);
+#endif
     
     irr_driver->getVideoDriver()->enableMaterial2D();
 
     RaceGUIBase *rg = world->getRaceGUI();
+#ifdef __EMSCRIPTEN__
+    auto t_rg_update = std::chrono::steady_clock::now();
+#endif
     if (rg) rg->update(dt);
+#ifdef __EMSCRIPTEN__
+    if (!is_loading)
+        wasm_timing.race_gui_ms += elapsed_ms(t_rg_update);
+#endif
 
 
     for(unsigned int i=0; i<Camera::getNumCameras(); i++)
@@ -64,7 +86,14 @@ void FixedPipelineRenderer::render(float dt, bool is_loading)
         camera->activate();
         rg->preRenderCallback(camera);   // adjusts start referee
 
+#ifdef __EMSCRIPTEN__
+        auto t_draw = std::chrono::steady_clock::now();
+#endif
         irr_driver->getSceneManager()->drawAll();
+#ifdef __EMSCRIPTEN__
+        if (!is_loading)
+            wasm_timing.draw_all_ms += elapsed_ms(t_draw);
+#endif
 
         PROFILER_POP_CPU_MARKER();
 
@@ -93,13 +122,27 @@ void FixedPipelineRenderer::render(float dt, bool is_loading)
         oss << "renderPlayerView() for kart " << i;
 
         PROFILER_PUSH_CPU_MARKER(oss.str().c_str(), 0x00, 0x00, (i+1)*60);
+#ifdef __EMSCRIPTEN__
+        auto t_rg_view = std::chrono::steady_clock::now();
+#endif
         rg->renderPlayerView(camera, dt);
+#ifdef __EMSCRIPTEN__
+        if (!is_loading)
+            wasm_timing.race_gui_ms += elapsed_ms(t_rg_view);
+#endif
         PROFILER_POP_CPU_MARKER();
 
     }  // for i<getNumKarts
 
     // Either render the gui, or the global elements of the race gui.
+#ifdef __EMSCRIPTEN__
+    auto t_gui = std::chrono::steady_clock::now();
+#endif
     GUIEngine::render(dt, is_loading);
+#ifdef __EMSCRIPTEN__
+    if (!is_loading)
+        wasm_timing.gui_ms += elapsed_ms(t_gui);
+#endif
 
     if (irr_driver->getRenderNetworkDebug() && !is_loading)
         irr_driver->renderNetworkDebug();
@@ -114,7 +157,14 @@ void FixedPipelineRenderer::render(float dt, bool is_loading)
     drawDebugMeshes();
 #endif
 
+#ifdef __EMSCRIPTEN__
+    auto t_end = std::chrono::steady_clock::now();
+#endif
     irr_driver->getVideoDriver()->endScene();
+#ifdef __EMSCRIPTEN__
+    if (!is_loading)
+        wasm_timing.end_scene_ms += elapsed_ms(t_end);
+#endif
     
 }
 

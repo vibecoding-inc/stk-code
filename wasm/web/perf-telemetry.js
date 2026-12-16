@@ -20,6 +20,9 @@ const DEFAULT_LAG_SPIKE_MS = 250;
 const LAG_SPIKE_FLUSH_MS = 500;
 const LAG_SPIKE_RATE_WINDOW_MS = 60_000;
 const DEFAULT_MAX_LAG_SPIKES_PER_MIN = 10;
+const DEFAULT_ENGINE_SPIKE_MS = 100;
+const DEFAULT_MAX_ENGINE_SPIKES_PER_MIN = 10;
+const ENGINE_SPIKE_CORRELATION_MS = 500;
 
 function non_neg_int_or_undefined(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -125,6 +128,8 @@ export function create_perf_monitor({
   max_samples = DEFAULT_MAX_SAMPLES,
   lag_spike_ms = DEFAULT_LAG_SPIKE_MS,
   max_lag_spikes_per_min = DEFAULT_MAX_LAG_SPIKES_PER_MIN,
+  engine_spike_ms = DEFAULT_ENGINE_SPIKE_MS,
+  max_engine_spikes_per_min = DEFAULT_MAX_ENGINE_SPIKES_PER_MIN,
 } = {}) {
   let scope = global_scope || (typeof globalThis !== "undefined" ? globalThis : {});
   let clock =
@@ -148,6 +153,7 @@ export function create_perf_monitor({
 
   let running = false;
   let disposed = false;
+  let pip_active = false;
   let raf_id = null;
   let last_frame_ms = null;
   let window_start_ms = null;
@@ -156,6 +162,8 @@ export function create_perf_monitor({
   let listeners = [];
   let engine_acc = null;
   let lag_spike_timestamps = [];
+  let engine_spike_timestamps = [];
+  let last_engine_spike = null;
 
   function make_engine_acc() {
     return {
@@ -163,6 +171,7 @@ export function create_perf_monitor({
       cpu_ms_sum: 0,
       cpu_ms_max: 0,
       render_ms_sum: 0,
+      render_ms_max: 0,
       physics_ms_sum: 0,
       physics_steps_sum: 0,
       physics_steps_max: 0,
@@ -178,6 +187,7 @@ export function create_perf_monitor({
   engine_acc = make_engine_acc();
 
   function is_visible() {
+    if (pip_active) return false;
     try {
       let doc = scope.document;
       if (!doc || typeof doc.visibilityState !== "string") return true;
@@ -272,6 +282,9 @@ export function create_perf_monitor({
       out.cpu_ms_avg = round1(acc.cpu_ms_sum / acc.frames);
       out.cpu_ms_max = round1(acc.cpu_ms_max);
       out.render_ms_avg = round1(acc.render_ms_sum / acc.frames);
+      if (acc.render_ms_max > 0) {
+        out.render_ms_max = round1(acc.render_ms_max);
+      }
       out.physics_ms_avg = round1(acc.physics_ms_sum / acc.frames);
       out.physics_steps_avg = round1(acc.physics_steps_sum / acc.frames);
       out.physics_steps_max = acc.physics_steps_max;
@@ -313,6 +326,9 @@ export function create_perf_monitor({
         }
         if (typeof sample.render_ms_sum === "number" && Number.isFinite(sample.render_ms_sum) && sample.render_ms_sum >= 0) {
           engine_acc.render_ms_sum += sample.render_ms_sum;
+        }
+        if (typeof sample.render_ms_max === "number" && Number.isFinite(sample.render_ms_max) && sample.render_ms_max > engine_acc.render_ms_max) {
+          engine_acc.render_ms_max = sample.render_ms_max;
         }
         if (typeof sample.physics_ms_sum === "number" && Number.isFinite(sample.physics_ms_sum) && sample.physics_ms_sum >= 0) {
           engine_acc.physics_ms_sum += sample.physics_ms_sum;
@@ -381,6 +397,9 @@ export function create_perf_monitor({
       if (lan) {
         Object.assign(payload, lan);
       }
+      if (last_engine_spike && now_ts - last_engine_spike.ts <= ENGINE_SPIKE_CORRELATION_MS) {
+        Object.assign(payload, last_engine_spike.breakdown);
+      }
       if (extra && typeof extra === "object") {
         if (typeof extra.tag === "string" && extra.tag) {
           payload.tag = extra.tag;
@@ -424,6 +443,113 @@ export function create_perf_monitor({
     catch {
       return null;
     }
+  }
+
+  function recordEngineSpike(details) {
+    try {
+      if (disposed || !details || typeof details !== "object") return null;
+      if (!is_visible()) return null;
+      let cpu_ms = typeof details.cpu_ms === "number" && Number.isFinite(details.cpu_ms)
+        ? details.cpu_ms
+        : 0;
+      if (cpu_ms < engine_spike_ms) return null;
+
+      let now_ts = clock();
+      let breakdown = {
+        cpu_ms: round1(cpu_ms),
+        render_ms: round1(details.render_ms),
+        resize_ms: round1(details.resize_ms),
+        begin_scene_ms: round1(details.begin_scene_ms),
+        draw_all_ms: round1(details.draw_all_ms),
+        race_gui_ms: round1(details.race_gui_ms),
+        gui_ms: round1(details.gui_ms),
+        end_scene_ms: round1(details.end_scene_ms),
+        input_gui_ms: round1(details.input_gui_ms),
+        sfx_ms: round1(details.sfx_ms),
+        physics_ms: round1(details.physics_ms),
+        physics_steps: non_neg_int_or_undefined(details.physics_steps) ?? 0,
+        device_run_ms: round1(details.device_run_ms),
+        did_resize: Boolean(details.did_resize),
+        in_pip: Boolean(details.in_pip),
+      };
+      last_engine_spike = {ts: now_ts, breakdown};
+
+      let cutoff = now_ts - LAG_SPIKE_RATE_WINDOW_MS;
+      while (engine_spike_timestamps.length > 0 && engine_spike_timestamps[0] < cutoff) {
+        engine_spike_timestamps.shift();
+      }
+      if (max_engine_spikes_per_min > 0 && engine_spike_timestamps.length >= max_engine_spikes_per_min) {
+        return null;
+      }
+      engine_spike_timestamps.push(now_ts);
+
+      let ctx = read_context();
+      let canvas = read_canvas_metrics();
+      let memory = read_memory_metrics();
+      let lan = read_lan_metrics();
+      let rounded_cpu = round1(cpu_ms);
+
+      let payload = {
+        reason: "engine_spike",
+        phase: ctx.phase,
+        track_ident: ctx.track_ident,
+        mode_name: ctx.mode_name,
+        total_karts: ctx.total_karts,
+        human_players: ctx.human_players,
+        in_multiplayer: ctx.in_multiplayer,
+        dt_ms: rounded_cpu,
+        ft_max_ms: rounded_cpu,
+        cpu_ms_max: rounded_cpu,
+        render_ms_max: breakdown.render_ms,
+        stalls_100: 1,
+        ...breakdown,
+        ...canvas,
+        ...memory,
+      };
+      if (lan) {
+        Object.assign(payload, lan);
+      }
+
+      let tel = typeof get_telemetry === "function" ? get_telemetry() : null;
+      if (tel && typeof tel.record === "function") {
+        tel.record({
+          level: "warn",
+          source: "perf",
+          message: `[perf] ${JSON.stringify(payload)}`,
+          metrics: payload,
+        });
+        if (cpu_ms >= LAG_SPIKE_FLUSH_MS && typeof tel.flush === "function") {
+          tel.flush();
+        }
+      }
+      return payload;
+    }
+    catch {
+      return null;
+    }
+  }
+
+  function setPipActive(active) {
+    try {
+      let next = Boolean(active);
+      if (pip_active === next) return;
+      if (next) {
+        // Flush any partial window collected before entering PiP while still visible.
+        if (running) {
+          emit_window({reason: "pip", flush_telemetry: true});
+        }
+        pip_active = true;
+        last_frame_ms = null;
+      }
+      else {
+        pip_active = false;
+        last_frame_ms = null;
+        if (deltas.length === 0) {
+          window_start_ms = null;
+        }
+      }
+    }
+    catch {}
   }
 
   function recordTrackLoad(details) {
@@ -704,7 +830,9 @@ export function create_perf_monitor({
     stop,
     flush,
     onContextChange,
+    setPipActive,
     recordEngineSample,
+    recordEngineSpike,
     recordTrackLoad,
     recordLagSpike,
     dispose,

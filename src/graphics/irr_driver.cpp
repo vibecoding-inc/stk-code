@@ -2178,6 +2178,9 @@ void IrrDriver::handleWindowResize()
         UserConfigParams::m_height = m_actual_screen_size.Height;
         UserConfigParams::m_real_width = (unsigned)((float)m_actual_screen_size.Width / m_device->getNativeScaleX());
         UserConfigParams::m_real_height = (unsigned)((float)m_actual_screen_size.Height / m_device->getNativeScaleY());
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+        m_wasm_frame_timing.did_resize = true;
+#endif
         resizeWindow();
     }
 }   // handleWindowResize
@@ -2190,6 +2193,15 @@ void IrrDriver::handleWindowResize()
  */
 void IrrDriver::update(float dt, bool is_loading)
 {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    auto elapsed_ms = [](const std::chrono::steady_clock::time_point& start) -> double {
+        auto dur = std::chrono::steady_clock::now() - start;
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(dur).count() / 1e6;
+    };
+    if (!is_loading)
+        m_wasm_frame_timing.reset();
+    auto resize_start = std::chrono::steady_clock::now();
+#endif
     bool show_dialog_yes = m_resolution_changing == RES_CHANGE_YES;
     bool show_dialog_warn = m_resolution_changing == RES_CHANGE_YES_WARN;
     // If the resolution should be switched, do it now. This will delete the
@@ -2201,6 +2213,10 @@ void IrrDriver::update(float dt, bool is_loading)
     }
 
     handleWindowResize();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+    if (!is_loading)
+        m_wasm_frame_timing.resize_ms = elapsed_ms(resize_start);
+#endif
 
     if (show_dialog_yes)
         new ConfirmResolutionDialog(false);
@@ -2242,15 +2258,32 @@ void IrrDriver::update(float dt, bool is_loading)
     else
     {
 #ifndef SERVER_ONLY
+#ifdef __EMSCRIPTEN__
+        auto t0 = std::chrono::steady_clock::now();
+#endif
         m_video_driver->beginScene(/*backBuffer clear*/ true, /*zBuffer*/ true,
                                    video::SColor(255,100,101,140));
+#ifdef __EMSCRIPTEN__
+        if (!is_loading)
+            m_wasm_frame_timing.begin_scene_ms = elapsed_ms(t0);
+        auto t1 = std::chrono::steady_clock::now();
+#endif
 
         GUIEngine::render(dt, is_loading);
         if (m_render_nw_debug && !is_loading)
         {
             renderNetworkDebug();
         }
+#ifdef __EMSCRIPTEN__
+        if (!is_loading)
+            m_wasm_frame_timing.gui_ms = elapsed_ms(t1);
+        auto t2 = std::chrono::steady_clock::now();
+#endif
         m_video_driver->endScene();
+#ifdef __EMSCRIPTEN__
+        if (!is_loading)
+            m_wasm_frame_timing.end_scene_ms = elapsed_ms(t2);
+#endif
 #endif
     }
 

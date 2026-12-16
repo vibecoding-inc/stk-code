@@ -646,8 +646,12 @@ function apply_cpp_pip_mode(should_pause) {
 
 function handle_pip_state_change(state) {
   render_pip_overlay();
+  let in_pip = Boolean(state && state.in_pip);
   if (globalThis.stkViewport && typeof globalThis.stkViewport.setSuspended === "function") {
-    globalThis.stkViewport.setSuspended(Boolean(state && state.in_pip));
+    globalThis.stkViewport.setSuspended(in_pip);
+  }
+  if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.setPipActive === "function") {
+    globalThis.stkPerfMonitor.setPipActive(in_pip);
   }
   apply_cpp_pip_mode(Boolean(state && state.should_pause));
 }
@@ -1734,6 +1738,10 @@ async function launch_wasm() {
     if (telemetry) telemetry.flush();
     if (globalThis.stkPerfMonitor && typeof globalThis.stkPerfMonitor.start === "function") {
       globalThis.stkPerfMonitor.start();
+      if (pip_controller && pip_controller.getState().in_pip &&
+          typeof globalThis.stkPerfMonitor.setPipActive === "function") {
+        globalThis.stkPerfMonitor.setPipActive(true);
+      }
     }
     run(launch_args);
     render_pip_overlay();

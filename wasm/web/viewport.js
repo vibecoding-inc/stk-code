@@ -139,6 +139,10 @@ export function create_viewport_tracker({
     dirty = true;
   }
 
+  function isSuspended() {
+    return suspended;
+  }
+
   function setSuspended(flag) {
     let next = Boolean(flag);
     if (suspended === next) return;
@@ -184,6 +188,7 @@ export function create_viewport_tracker({
     writeMetrics,
     consumeIfDirty,
     markDirty,
+    isSuspended,
     setSuspended,
     dispose,
   };

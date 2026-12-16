@@ -451,3 +451,134 @@ test("create_perf_monitor emits rate-limited lag_spike events on long visible fr
 
   monitor.dispose();
 });
+
+test("create_perf_monitor records render_ms_max and detailed C++ engine_spike breakdowns", () => {
+  let env = make_env();
+  let context = {
+    phase: "race",
+    track_ident: "gran_paradiso_island",
+    mode_name: "Time Trial",
+    total_karts: 3,
+    human_players: 1,
+    in_multiplayer: false,
+  };
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => context,
+    get_canvas: () => ({width: 2257, height: 1230}),
+    get_heap_u8: () => ({byteLength: 184 * 1024 * 1024}),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 60000,
+    min_samples: 5,
+    lag_spike_ms: 250,
+    engine_spike_ms: 100,
+    max_engine_spikes_per_min: 2,
+  });
+
+  monitor.start();
+  env.step_frame(8.3);
+  monitor.recordEngineSample({
+    frames: 60,
+    cpu_ms_sum: 480,
+    cpu_ms_max: 24.5,
+    render_ms_sum: 420,
+    render_ms_max: 21.8,
+    physics_ms_sum: 18,
+    physics_steps_sum: 60,
+    physics_steps_max: 2,
+  });
+
+  // Below threshold -> ignored.
+  assert.equal(monitor.recordEngineSpike({cpu_ms: 85, render_ms: 80}), null);
+  assert.equal(env.records.length, 0);
+
+  // Above threshold -> emits structured engine_spike with sub-timings.
+  let spike = monitor.recordEngineSpike({
+    cpu_ms: 312.46,
+    render_ms: 305.12,
+    resize_ms: 0.2,
+    begin_scene_ms: 0.4,
+    draw_all_ms: 12.6,
+    race_gui_ms: 1.5,
+    gui_ms: 0.9,
+    end_scene_ms: 289.52,
+    input_gui_ms: 0.3,
+    sfx_ms: 0.1,
+    physics_ms: 1.2,
+    physics_steps: 4,
+    device_run_ms: 0.8,
+    did_resize: false,
+    in_pip: false,
+  });
+  assert.ok(spike);
+  assert.equal(spike.reason, "engine_spike");
+  assert.equal(spike.cpu_ms, 312.5);
+  assert.equal(spike.render_ms, 305.1);
+  assert.equal(spike.end_scene_ms, 289.5);
+  assert.equal(spike.draw_all_ms, 12.6);
+  assert.equal(spike.physics_steps, 4);
+  assert.equal(spike.did_resize, false);
+  assert.equal(env.records.length, 1);
+  assert.equal(env.get_flushes(), 0);
+
+  // Coinciding rAF lag_spike within 500ms inherits the C++ breakdown.
+  env.step_frame(320);
+  assert.equal(env.records.length, 2);
+  assert.equal(env.records[1].metrics.reason, "lag_spike");
+  assert.equal(env.records[1].metrics.end_scene_ms, 289.5);
+  assert.equal(env.records[1].metrics.draw_all_ms, 12.6);
+
+  // >= 500ms C++ spike flushes immediately, and 3rd spike within 60s is rate-limited.
+  let big = monitor.recordEngineSpike({cpu_ms: 540, render_ms: 530, end_scene_ms: 510});
+  assert.ok(big);
+  assert.equal(env.get_flushes(), 1);
+  assert.equal(monitor.recordEngineSpike({cpu_ms: 220, render_ms: 210}), null);
+
+  for (let i = 0; i < 6; i++) env.step_frame(8.3);
+  let flushed = monitor.flush({reason: "manual", force: true});
+  assert.equal(flushed.render_ms_max, 21.8);
+
+  monitor.dispose();
+});
+
+test("create_perf_monitor pauses sampling during PiP and resets frame delta on resume", () => {
+  let env = make_env();
+  let monitor = create_perf_monitor({
+    global_scope: env.scope,
+    get_telemetry: () => env.telemetry,
+    get_context: () => ({phase: "race", track_ident: "gran_paradiso_island"}),
+    now: env.get_now,
+    request_animation_frame: env.request_animation_frame,
+    cancel_animation_frame: env.cancel_animation_frame,
+    window_ms: 60000,
+    min_samples: 5,
+    lag_spike_ms: 250,
+  });
+
+  monitor.start();
+  for (let i = 0; i < 8; i++) env.step_frame(8.33);
+
+  // Entering PiP flushes the partial window cleanly and suppresses PiP frames.
+  monitor.setPipActive(true);
+  assert.equal(env.records.length, 1);
+  assert.equal(env.records[0].metrics.reason, "pip");
+  assert.equal(env.get_flushes(), 1);
+
+  env.step_frame(400);
+  assert.equal(monitor.recordEngineSpike({cpu_ms: 300, render_ms: 290}), null);
+  assert.equal(env.records.length, 1);
+
+  // Exiting PiP resets last_frame_ms so the long PiP gap is not logged as a stall.
+  env.set_now(env.get_now() + 2000);
+  monitor.setPipActive(false);
+  for (let i = 0; i < 6; i++) env.step_frame(8.33);
+
+  let flushed = monitor.flush({reason: "manual", force: true});
+  assert.equal(flushed.stalls_100, 0);
+  assert.ok(flushed.ft_max_ms < 20);
+
+  monitor.dispose();
+});

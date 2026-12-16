@@ -896,3 +896,39 @@ test("record accepts source='perf' and preserves structured metrics object", {co
 
   telemetry.dispose();
 });
+
+test("telemetry chunks flushes into <= 25 entries per POST to stay within Analytics Engine limits", {concurrency: false}, async () => {
+  let {console_impl} = make_console();
+  let {scope} = make_scope();
+  let sent = [];
+  let timer = make_timer();
+
+  let telemetry = init_telemetry({
+    console_impl,
+    global_scope: scope,
+    send_beacon: (url, blob) => {
+      sent.push(blob);
+      return true;
+    },
+    now: () => 3000,
+    generate_id: () => "chunk-sess",
+    set_interval: timer.set_interval,
+    clear_interval: timer.clear_interval,
+    max_entries: 60,
+  });
+
+  for (let i = 0; i < 55; i++) {
+    telemetry.record({level: "log", source: "engine", message: `line-${i}`});
+  }
+  telemetry.flush();
+
+  assert.equal(sent.length, 3);
+  let sizes = [];
+  for (let blob of sent) {
+    let payload = JSON.parse(await blob.text());
+    sizes.push(payload.entries.length);
+  }
+  assert.deepEqual(sizes, [25, 25, 5]);
+
+  telemetry.dispose();
+});

@@ -120,6 +120,7 @@ MainLoop::MainLoop(unsigned parent_pid, bool download_assets)
     m_perf_cpu_ms_sum     = 0.0;
     m_perf_cpu_ms_max     = 0.0;
     m_perf_render_ms_sum  = 0.0;
+    m_perf_render_ms_max  = 0.0;
     m_perf_physics_ms_sum = 0.0;
     m_perf_steps_sum      = 0;
     m_perf_steps_max      = 0;
@@ -720,13 +721,21 @@ void MainLoop::run()
         {
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
             double frame_render_ms = 0.0;
+            double frame_input_gui_ms = 0.0;
+            double frame_sfx_ms = 0.0;
             double frame_physics_ms = 0.0;
+            double frame_device_run_ms = 0.0;
             int executed_steps = 0;
             bool loaded_world_this_frame = false;
+            const bool skip_render_for_pip = g_wasm_pip_active;
 #endif
             float frame_duration = num_steps * dt;
             if (!GUIEngine::isNoGraphics())
             {
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                if (!skip_render_for_pip)
+                {
+#endif
                 PROFILER_PUSH_CPU_MARKER("Update race", 0, 255, 255);
                 if (World::getWorld())
                     World::getWorld()->updateGraphics(frame_duration);
@@ -742,15 +751,34 @@ void MainLoop::run()
                 frame_render_ms = convertToTime(std::chrono::steady_clock::now(), render_start);
 #endif
                 PROFILER_POP_CPU_MARKER();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                }
+                else
+                {
+                    irr_driver->getWasmFrameTiming().reset();
+                }
+#endif
 
                 PROFILER_PUSH_CPU_MARKER("Input/GUI", 0x7F, 0x00, 0x00);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                TimePoint input_gui_start = std::chrono::steady_clock::now();
+#endif
                 input_manager->update(frame_duration);
                 GUIEngine::update(frame_duration);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                frame_input_gui_ms = convertToTime(std::chrono::steady_clock::now(), input_gui_start);
+#endif
                 PROFILER_POP_CPU_MARKER();
                 if (!m_download_assets)
                 {
                     PROFILER_PUSH_CPU_MARKER("Music", 0x7F, 0x00, 0x00);
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                    TimePoint sfx_start = std::chrono::steady_clock::now();
+#endif
                     SFXManager::get()->update();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                    frame_sfx_ms = convertToTime(std::chrono::steady_clock::now(), sfx_start);
+#endif
                     PROFILER_POP_CPU_MARKER();
                 }
             }
@@ -865,7 +893,13 @@ void MainLoop::run()
             if (!GUIEngine::isNoGraphics())
             {
                 // User aborted (e.g. closed window)
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                TimePoint device_run_start = std::chrono::steady_clock::now();
+#endif
                 bool abort = !irr_driver->getDevice()->run();
+#if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+                frame_device_run_ms = convertToTime(std::chrono::steady_clock::now(), device_run_start);
+#endif
 
                 if (m_frame_before_loading_world)
                 {
@@ -902,7 +936,7 @@ void MainLoop::run()
 #ifndef SERVER_ONLY
             // Accumulate lightweight per-frame engine timings and push a 1 Hz
             // numeric batch into JS perf telemetry (avoids per-frame JS overhead).
-            if (!loaded_world_this_frame)
+            if (!loaded_world_this_frame && !skip_render_for_pip)
             {
                 TimePoint frame_end = std::chrono::steady_clock::now();
                 double frame_cpu_ms = convertToTime(frame_end, frame_start);
@@ -911,10 +945,58 @@ void MainLoop::run()
                 if (frame_cpu_ms > m_perf_cpu_ms_max)
                     m_perf_cpu_ms_max = frame_cpu_ms;
                 m_perf_render_ms_sum += frame_render_ms;
+                if (frame_render_ms > m_perf_render_ms_max)
+                    m_perf_render_ms_max = frame_render_ms;
                 m_perf_physics_ms_sum += frame_physics_ms;
                 m_perf_steps_sum += (uint32_t)executed_steps;
                 if (executed_steps > m_perf_steps_max)
                     m_perf_steps_max = executed_steps;
+
+                // Report detailed sub-phase timings whenever a single C++ frame
+                // stalls for >= 100 ms so intermittent hangs pinpoint the exact
+                // offending call (resize, drawAll, GUI, endScene/swap, physics, etc.).
+                if (frame_cpu_ms >= 100.0)
+                {
+                    const auto& wt = irr_driver->getWasmFrameTiming();
+                    EM_ASM({
+                        if (globalThis.stkPerfMonitor &&
+                            typeof globalThis.stkPerfMonitor.recordEngineSpike === "function")
+                        {
+                            globalThis.stkPerfMonitor.recordEngineSpike({
+                                cpu_ms: $0,
+                                render_ms: $1,
+                                resize_ms: $2,
+                                begin_scene_ms: $3,
+                                draw_all_ms: $4,
+                                race_gui_ms: $5,
+                                gui_ms: $6,
+                                end_scene_ms: $7,
+                                input_gui_ms: $8,
+                                sfx_ms: $9,
+                                physics_ms: $10,
+                                physics_steps: $11,
+                                device_run_ms: $12,
+                                did_resize: $13 !== 0,
+                                in_pip: $14 !== 0,
+                            });
+                        }
+                    },
+                    frame_cpu_ms,
+                    frame_render_ms,
+                    wt.resize_ms,
+                    wt.begin_scene_ms,
+                    wt.draw_all_ms,
+                    wt.race_gui_ms,
+                    wt.gui_ms,
+                    wt.end_scene_ms,
+                    frame_input_gui_ms,
+                    frame_sfx_ms,
+                    frame_physics_ms,
+                    executed_steps,
+                    frame_device_run_ms,
+                    wt.did_resize ? 1 : 0,
+                    g_wasm_pip_active ? 1 : 0);
+                }
 
                 if (convertToTime(frame_end, m_perf_last_push) >= 1000.0)
                 {
@@ -946,12 +1028,13 @@ void MainLoop::run()
                                 cpu_ms_sum: $1,
                                 cpu_ms_max: $2,
                                 render_ms_sum: $3,
-                                physics_ms_sum: $4,
-                                physics_steps_sum: $5,
-                                physics_steps_max: $6,
-                                enet_rtt_ms: $7,
-                                enet_rtt_var_ms: $8,
-                                enet_packet_loss_pct: $9,
+                                render_ms_max: $4,
+                                physics_ms_sum: $5,
+                                physics_steps_sum: $6,
+                                physics_steps_max: $7,
+                                enet_rtt_ms: $8,
+                                enet_rtt_var_ms: $9,
+                                enet_packet_loss_pct: $10,
                             });
                         }
                     },
@@ -959,6 +1042,7 @@ void MainLoop::run()
                     m_perf_cpu_ms_sum,
                     m_perf_cpu_ms_max,
                     m_perf_render_ms_sum,
+                    m_perf_render_ms_max,
                     m_perf_physics_ms_sum,
                     (int)m_perf_steps_sum,
                     m_perf_steps_max,
@@ -971,6 +1055,7 @@ void MainLoop::run()
                     m_perf_cpu_ms_sum     = 0.0;
                     m_perf_cpu_ms_max     = 0.0;
                     m_perf_render_ms_sum  = 0.0;
+                    m_perf_render_ms_max  = 0.0;
                     m_perf_physics_ms_sum = 0.0;
                     m_perf_steps_sum      = 0;
                     m_perf_steps_max      = 0;
