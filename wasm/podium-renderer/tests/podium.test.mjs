@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDiscordAvatarUrls, makeFallbackAvatarDataUri } from "../src/avatars.mjs";
-import { formatDailyBadgeText, formatKartLabel, formatTimeMs } from "../src/compositor.mjs";
+import {
+  formatDailyBadgeText,
+  formatKartLabel,
+  formatTimeMs,
+  formatTrackLabel,
+} from "../src/compositor.mjs";
 
 test("buildDiscordAvatarUrls prioritizes guild avatar, then global, then default embed avatar", () => {
   const urls = buildDiscordAvatarUrls({
@@ -40,10 +45,20 @@ test("makeFallbackAvatarDataUri returns a valid SVG data URI", () => {
   assert.ok(decoded.includes(">T</text>"));
 });
 
-test("formatTimeMs and formatKartLabel format cleanly", () => {
+test("formatTimeMs, formatKartLabel, and formatTrackLabel format cleanly via lookups", () => {
   assert.equal(formatTimeMs(82415), "1:22.415");
   assert.equal(formatTimeMs(60005), "1:00.005");
-  assert.equal(formatKartLabel("sara_the_racer"), "Sara The Racer");
+  assert.equal(formatKartLabel("sara_the_racer"), "Pepper");
+  assert.equal(formatKartLabel("sara_the_wizard"), "Sara");
+  assert.equal(formatKartLabel("beastie"), "Godette");
+  assert.equal(formatKartLabel("tux"), "Tux");
+  assert.equal(formatKartLabel("my_addon_kart"), "My Addon Kart");
+  assert.equal(formatTrackLabel("abyss"), "Antediluvian Abyss");
+  assert.equal(formatTrackLabel("scotland"), "Nessie's Pond");
+  assert.equal(formatTrackLabel("snowmountain"), "Northern Resort");
+  assert.equal(formatTrackLabel("snowtuxpeak"), "Snow Peak");
+  assert.equal(formatTrackLabel("volcano_island"), "Volcan Island");
+  assert.equal(formatTrackLabel("custom_track"), "Custom Track");
 });
 
 test("formatDailyBadgeText formats Daily number and date cleanly", () => {

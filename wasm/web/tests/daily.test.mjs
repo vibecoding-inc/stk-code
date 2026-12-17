@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   DAILY_EPOCH,
   DAILY_LAPS,
@@ -14,7 +17,18 @@ import {
   format_kart_rule_label,
   generate_daily_challenge,
 } from "../../worker/daily.mjs";
-import { STANDARD_TRACKS } from "../../worker/tracks.mjs";
+import {
+  KART_NAMES,
+  STANDARD_TRACKS,
+  format_kart_name,
+  format_track_name,
+} from "../../worker/tracks.mjs";
+import {
+  KART_NAMES as PODIUM_KART_NAMES,
+  TRACK_NAMES as PODIUM_TRACK_NAMES,
+  formatKartLabel,
+  formatTrackLabel,
+} from "../../podium-renderer/src/names.mjs";
 
 test("is_valid_day_key accepts valid calendar dates and rejects malformed/impossible ones", () => {
   assert.equal(is_valid_day_key("2026-12-01"), true);
@@ -94,7 +108,9 @@ test("format_kart_rule_label produces concise labels for every rule type", () =>
   assert.equal(format_kart_rule_label("class", "light"), "Light Class");
   assert.equal(format_kart_rule_label("class", "medium"), "Medium Class");
   assert.equal(format_kart_rule_label("class", "heavy"), "Heavy Class");
-  assert.equal(format_kart_rule_label("kart", "sara_the_racer"), "Sara the Racer Only");
+  assert.equal(format_kart_rule_label("kart", "sara_the_racer"), "Pepper Only");
+  assert.equal(format_kart_rule_label("kart", "sara_the_wizard"), "Sara Only");
+  assert.equal(format_kart_rule_label("kart", "beastie"), "Godette Only");
   assert.equal(format_kart_rule_label("kart", "tux"), "Tux Only");
 });
 
@@ -167,4 +183,37 @@ test("STANDARD_TRACKS excludes removed addon green_valley while preserving histo
   let d12 = await generate_daily_challenge("2026-12-12");
   assert.equal(d12.track, "hacienda");
   assert.equal(d12.track_name, "Hacienda");
+});
+
+test("Official kart and track display-name lookups match official_karts.xml and stay in sync with podium-renderer", () => {
+  let repo_root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  let official_xml = fs.readFileSync(path.join(repo_root, "data/official_karts.xml"), "utf8");
+  let xml_kart_ids = Array.from(official_xml.matchAll(/<kart\s+name="([^"]+)"/g), (m) => m[1]);
+
+  assert.deepEqual(
+    OFFICIAL_KARTS.map((k) => k.id),
+    xml_kart_ids
+  );
+  assert.deepEqual(Object.keys(KART_NAMES).sort(), [...xml_kart_ids].sort());
+  assert.deepEqual(PODIUM_KART_NAMES, KART_NAMES);
+
+  // Spot-check renamed official karts whose internal IDs differ from in-game names.
+  assert.equal(format_kart_name("sara_the_racer"), "Pepper");
+  assert.equal(format_kart_name("sara_the_wizard"), "Sara");
+  assert.equal(format_kart_name("beastie"), "Godette");
+  assert.equal(formatKartLabel("sara_the_racer"), "Pepper");
+  assert.equal(formatKartLabel("sara_the_wizard"), "Sara");
+  assert.equal(formatKartLabel("beastie"), "Godette");
+
+  // Guard against prototype-property collisions in lookup helpers.
+  assert.equal(format_kart_name("constructor"), "Constructor");
+  assert.equal(formatKartLabel("constructor"), "Constructor");
+
+  // Verify every STANDARD_TRACKS display name stays in sync with podium-renderer.
+  let expected_tracks = Object.fromEntries(STANDARD_TRACKS.map((t) => [t.id, t.name]));
+  assert.deepEqual(PODIUM_TRACK_NAMES, expected_tracks);
+  for (let t of STANDARD_TRACKS) {
+    assert.equal(format_track_name(t.id), t.name);
+    assert.equal(formatTrackLabel(t.id), t.name);
+  }
 });

@@ -5,6 +5,9 @@ import { Resvg } from "@resvg/resvg-js";
 import sharp from "sharp";
 import { fetchAvatarDataUri } from "./avatars.mjs";
 import { createLogger } from "./logger.mjs";
+import { formatKartLabel, formatTrackLabel } from "./names.mjs";
+
+export { formatKartLabel, formatTrackLabel };
 
 const log = createLogger("podium_renderer::compositor");
 
@@ -38,15 +41,6 @@ export function formatTimeMs(ms) {
   const seconds = Math.floor((n % 60000) / 1000);
   const millis = n % 1000;
   return `${minutes}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
-}
-
-export function formatKartLabel(kartId) {
-  return String(kartId || "")
-    .trim()
-    .split(/[_-]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
 }
 
 function truncateText(text, maxChars) {
@@ -278,7 +272,10 @@ function buildPlaqueElement(rank, slot, entry) {
 
   const displayName = truncateText(entry.display_name || "Player", rank === 1 ? 18 : 16);
   const timeText = formatTimeMs(entry.time_ms);
-  const kartText = formatKartLabel(entry.kart);
+  const kartText =
+    typeof entry.kart_name === "string" && entry.kart_name.trim()
+      ? entry.kart_name.trim()
+      : formatKartLabel(entry.kart);
 
   // Compact horizontal layout for 3rd place (height ~138px) so nothing ever clips.
   if (rank === 3 || height < 155) {
@@ -792,7 +789,7 @@ export class PodiumCompositor {
     const tree = buildOverlayTree({
       width,
       height,
-      trackName: track_name || formatKartLabel(track) || "Time Trial",
+      trackName: track_name || formatTrackLabel(track) || "Time Trial",
       subtitle,
       daily,
       kartRuleLabel: kart_rule_label,

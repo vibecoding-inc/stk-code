@@ -2,7 +2,7 @@
 // used for Discord /timetrial slash command autocomplete and validation.
 
 export const STANDARD_TRACKS = [
-  {id: "abyss", name: "Abyss"},
+  {id: "abyss", name: "Antediluvian Abyss"},
   {id: "black_forest", name: "Black Forest"},
   {id: "candela_city", name: "Candela City"},
   {id: "cocoa_temple", name: "Cocoa Temple"},
@@ -16,11 +16,11 @@ export const STANDARD_TRACKS = [
   {id: "olivermath", name: "Oliver's Math Class"},
   {id: "ravenbridge_mansion", name: "Ravenbridge Mansion"},
   {id: "sandtrack", name: "Shifting Sands"},
-  {id: "scotland", name: "Northern Resort"},
-  {id: "snowmountain", name: "Northern Peak"},
-  {id: "snowtuxpeak", name: "Snowtux Peak"},
+  {id: "scotland", name: "Nessie's Pond"},
+  {id: "snowmountain", name: "Northern Resort"},
+  {id: "snowtuxpeak", name: "Snow Peak"},
   {id: "stk_enterprise", name: "STK Enterprise"},
-  {id: "volcano_island", name: "Volcano Island"},
+  {id: "volcano_island", name: "Volcan Island"},
   {id: "xr591", name: "XR591"},
   {id: "zengarden", name: "Zen Garden"},
 ];
@@ -34,38 +34,51 @@ export const DIFFICULTY_NAMES = [
   "SuperTux",
 ];
 
+// Official kart internal IDs (from data/official_karts.xml) mapped to their
+// in-game display names (from stk-assets/karts/*/kart.xml).
 export const KART_NAMES = {
   adiumy: "Adiumy",
   amanda: "Amanda",
-  beastie: "Beastie",
-  emule: "eMule",
+  beastie: "Godette",
+  emule: "Emule",
   gavroche: "Gavroche",
   gnu: "Gnu",
   hexley: "Hexley",
   kiki: "Kiki",
   konqi: "Konqi",
   nolok: "Nolok",
-  pepper: "Pepper",
   pidgin: "Pidgin",
   puffy: "Puffy",
-  sara_the_racer: "Sara the Racer",
-  sara_the_wizard: "Sara the Wizard",
+  sara_the_racer: "Pepper",
+  sara_the_wizard: "Sara",
   suzanne: "Suzanne",
   tux: "Tux",
   wilber: "Wilber",
   xue: "Xue",
 };
 
-export function format_kart_name(kart_id) {
-  let raw = String(kart_id || "").trim();
-  if (!raw) return "Unknown Kart";
-  let lower = raw.toLowerCase();
-  if (KART_NAMES[lower]) return KART_NAMES[lower];
-  return raw
+function title_case_id(id) {
+  return id
     .split(/[_-]+/)
     .filter(Boolean)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(" ");
+}
+
+export function format_kart_name(kart_id) {
+  let raw = String(kart_id || "").trim();
+  if (!raw) return "Unknown Kart";
+  let lower = raw.toLowerCase();
+  if (Object.hasOwn(KART_NAMES, lower)) return KART_NAMES[lower];
+  return title_case_id(raw);
+}
+
+export function format_track_name(track_id) {
+  let raw = String(track_id || "").trim();
+  if (!raw) return "Unknown Track";
+  let track = get_track(raw);
+  if (track) return track.name;
+  return title_case_id(raw);
 }
 
 export const DEFAULT_LAPS = 1;

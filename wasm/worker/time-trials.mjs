@@ -11,6 +11,7 @@ import {
   get_difficulty_name,
   format_time_ms,
   format_kart_name,
+  format_track_name,
 } from "./tracks.mjs";
 import {
   format_kart_rule_label,
@@ -678,6 +679,7 @@ export async function compute_podium_hash(challenge, entries) {
   let payload = {
     v: is_daily ? 2 : 1,
     track: challenge.track,
+    track_name: format_track_name(challenge.track),
     difficulty: challenge.difficulty,
     laps: challenge.laps,
     reverse: Boolean(challenge.reverse),
@@ -689,6 +691,7 @@ export async function compute_podium_hash(challenge, entries) {
       guild_avatar: e.guild_avatar || null,
       guild_id: e.guild_id || null,
       kart: String(e.kart || ""),
+      kart_name: format_kart_name(e.kart),
       time_ms: Number(e.time_ms) || 0,
     })),
   };
@@ -743,11 +746,10 @@ export async function ensure_podium_image({env, challenge, leaderboard, public_o
     return null;
   }
 
-  let track_info = get_track(challenge.track);
   let is_daily = is_daily_challenge(challenge);
   let payload = {
     track: challenge.track,
-    track_name: track_info ? track_info.name : challenge.track,
+    track_name: format_track_name(challenge.track),
     difficulty: get_difficulty_name(challenge.difficulty),
     laps: challenge.laps,
     reverse: Boolean(challenge.reverse),
@@ -759,6 +761,7 @@ export async function ensure_podium_image({env, challenge, leaderboard, public_o
       avatar: e.avatar || null,
       guild_avatar: e.guild_avatar || null,
       kart: e.kart,
+      kart_name: format_kart_name(e.kart),
       time_ms: e.time_ms,
     })),
   };
