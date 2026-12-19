@@ -81,6 +81,7 @@ private:
     bool                       m_active;
     bool                       m_attempted_start;
     bool                       m_subject_is_ghost;
+    int                        m_subject_kart_id;
     bool                       m_playback_engaged;
     bool                       m_camera_just_cut;
 
@@ -119,6 +120,7 @@ private:
     HighlightDirector();
     ~HighlightDirector() {}
 
+    int  findSubjectKartIndex() const;
     bool buildSubjectTimeline(TimelineView& out) const;
     bool sampleTimeline(const TimelineView& tl, float t,
                         btTransform& out_trans,

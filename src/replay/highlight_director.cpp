@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace
 {
@@ -94,6 +95,24 @@ namespace
             default:                                  return 0.25f;
         }
     }
+#ifndef SERVER_ONLY
+    const char* eventTypeName(HighlightDirector::EventType evt)
+    {
+        switch (evt)
+        {
+            case HighlightDirector::EVT_BIG_AIR:      return "BigAir";
+            case HighlightDirector::EVT_BOOST_CHAIN:  return "BoostChain";
+            case HighlightDirector::EVT_POWER_DRIFT:  return "PowerDrift";
+            case HighlightDirector::EVT_OVERTAKE:     return "Overtake";
+            case HighlightDirector::EVT_CLOSE_DUEL:   return "CloseDuel";
+            case HighlightDirector::EVT_TIME_GAIN:    return "TimeGain";
+            case HighlightDirector::EVT_PHOTO_FINISH: return "PhotoFinish";
+            case HighlightDirector::EVT_FINISH_LINE:  return "FinishLine";
+            case HighlightDirector::EVT_TOP_SPEED:
+            default:                                  return "TopSpeed";
+        }
+    }
+#endif
 }   // namespace
 
 // ----------------------------------------------------------------------------
@@ -109,6 +128,7 @@ HighlightDirector::HighlightDirector()
     m_active            = false;
     m_attempted_start   = false;
     m_subject_is_ghost  = false;
+    m_subject_kart_id   = -1;
     m_playback_engaged  = false;
     m_camera_just_cut   = false;
     m_current_clip_idx  = 0;
@@ -147,6 +167,7 @@ void HighlightDirector::reset()
     m_active            = false;
     m_attempted_start   = false;
     m_subject_is_ghost  = false;
+    m_subject_kart_id   = -1;
     m_playback_engaged  = false;
     m_camera_just_cut   = false;
     m_clips.clear();
@@ -159,15 +180,57 @@ void HighlightDirector::reset()
 }   // reset
 
 // ----------------------------------------------------------------------------
+int HighlightDirector::findSubjectKartIndex() const
+{
+    World* world = World::getWorld();
+    if (!world)
+        return -1;
+
+    const unsigned int num_karts = world->getNumKarts();
+    if (RaceManager::get()->isWatchingReplay())
+    {
+        for (unsigned int i = 0; i < num_karts; i++)
+        {
+            AbstractKart* k = world->getKart(i);
+            if (k && k->isGhostKart())
+                return (int)i;
+        }
+        return -1;
+    }
+
+    // World::init() pushes ghost karts before player karts in m_karts, so the
+    // driven player kart is at index num_ghost_karts (not 0) whenever rivals
+    // are present. Prefer the local player controller, falling back to the
+    // first non-ghost kart.
+    int first_non_ghost = -1;
+    for (unsigned int i = 0; i < num_karts; i++)
+    {
+        AbstractKart* k = world->getKart(i);
+        if (!k || k->isGhostKart())
+            continue;
+        if (k->getController() && k->getController()->isPlayerController())
+            return (int)i;
+        if (first_non_ghost < 0)
+            first_non_ghost = (int)i;
+    }
+    return first_non_ghost;
+}   // findSubjectKartIndex
+
+// ----------------------------------------------------------------------------
 bool HighlightDirector::buildSubjectTimeline(TimelineView& out) const
 {
     World* world = World::getWorld();
     if (!world || world->getNumKarts() == 0)
         return false;
 
+    const int subj_idx = (m_subject_kart_id >= 0) ? m_subject_kart_id
+                                                  : findSubjectKartIndex();
+    if (subj_idx < 0 || (unsigned int)subj_idx >= world->getNumKarts())
+        return false;
+
     if (RaceManager::get()->isWatchingReplay())
     {
-        GhostKart* gk = dynamic_cast<GhostKart*>(world->getKart(0));
+        GhostKart* gk = dynamic_cast<GhostKart*>(world->getKart((unsigned int)subj_idx));
         if (!gk) return false;
         GhostController* gc = dynamic_cast<GhostController*>(gk->getController());
         if (!gc) return false;
@@ -189,18 +252,20 @@ bool HighlightDirector::buildSubjectTimeline(TimelineView& out) const
     ReplayRecorder* rec = ReplayRecorder::get();
     if (!rec || !rec->isCompleteReplay() || rec->isIncorrectReplay())
         return false;
-    if (rec->getNumRecordedKarts() == 0)
+    if ((unsigned int)subj_idx >= rec->getNumRecordedKarts())
         return false;
 
-    unsigned int n = rec->getTransformCount(0);
+    const unsigned int kidx = (unsigned int)subj_idx;
+    unsigned int n = std::min(rec->getTransformCount(kidx),
+                              (unsigned int)rec->getTransformEvents(kidx).size());
     if (n < 4)
         return false;
 
-    out.m_recorder_transforms = &rec->getTransformEvents(0);
+    out.m_recorder_transforms = &rec->getTransformEvents(kidx);
     out.m_ghost_transforms    = NULL;
     out.m_ghost_times         = NULL;
-    out.m_physic_info         = &rec->getPhysicInfo(0);
-    out.m_replay_events       = &rec->getKartReplayEvents(0);
+    out.m_physic_info         = &rec->getPhysicInfo(kidx);
+    out.m_replay_events       = &rec->getKartReplayEvents(kidx);
     out.m_count               = n;
     return true;
 }   // buildSubjectTimeline
@@ -293,19 +358,65 @@ bool HighlightDirector::tryStart()
 
     // For driven runs, wait until ReplayRecorder finishes saving on the first
     // RESULT_DISPLAY_PHASE tick so we never read partial data or mutate the save.
-    if (!RaceManager::get()->isWatchingReplay())
+    const bool watching_replay = RaceManager::get()->isWatchingReplay();
+    if (!watching_replay)
     {
         ReplayRecorder* rec = ReplayRecorder::get();
-        if (!rec || !rec->isCompleteReplay())
+        if (!RaceManager::get()->isRecordingRace() || !rec)
+        {
+            m_attempted_start = true;
+            Log::warn("HighlightDirector",
+                      "Skipped highlights: race recording inactive "
+                      "(recording=%d, recorder=%d, num_karts=%u).",
+                      (int)RaceManager::get()->isRecordingRace(),
+                      rec ? 1 : 0, world->getNumKarts());
+            return false;
+        }
+        if (rec->isIncorrectReplay())
+        {
+            m_attempted_start = true;
+            const int subj_idx = findSubjectKartIndex();
+            const unsigned int frames =
+                (subj_idx >= 0) ? rec->getTransformCount((unsigned int)subj_idx) : 0;
+            Log::warn("HighlightDirector",
+                      "Skipped highlights: replay marked incorrect/incomplete "
+                      "(subject_kart=%d, num_karts=%u, frames=%u).",
+                      subj_idx, world->getNumKarts(), frames);
+            return false;
+        }
+        if (!rec->isCompleteReplay())
             return false;
     }
 
     m_attempted_start  = true;
-    m_subject_is_ghost = RaceManager::get()->isWatchingReplay();
+    m_subject_is_ghost = watching_replay;
+    m_subject_kart_id  = findSubjectKartIndex();
+
+    if (m_subject_kart_id < 0)
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: no subject kart found "
+                  "(watching_replay=%d, num_karts=%u).",
+                  (int)watching_replay, world->getNumKarts());
+        return false;
+    }
 
     TimelineView subject;
     if (!buildSubjectTimeline(subject))
+    {
+        ReplayRecorder* rec = ReplayRecorder::get();
+        const unsigned int rec_frames =
+            (!watching_replay && rec && m_subject_kart_id >= 0)
+            ? rec->getTransformCount((unsigned int)m_subject_kart_id)
+            : 0;
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: failed to build subject timeline "
+                  "(watching_replay=%d, subject_kart=%d, num_karts=%u, "
+                  "rec_karts=%u, rec_frames=%u).",
+                  (int)watching_replay, m_subject_kart_id, world->getNumKarts(),
+                  rec ? rec->getNumRecordedKarts() : 0, rec_frames);
         return false;
+    }
 
     if (!buildHighlights(subject))
         return false;
@@ -320,8 +431,37 @@ bool HighlightDirector::tryStart()
     m_fade_alpha       = 0.0f;
     m_clip_elapsed     = 0.0f;
 
-    Log::info("HighlightDirector", "Prepared %u highlight clips for Time Trial.",
-              (unsigned int)m_clips.size());
+    unsigned int rival_ghosts = 0;
+    for (unsigned int i = 0; i < world->getNumKarts(); i++)
+    {
+        if ((int)i == m_subject_kart_id)
+            continue;
+        if (world->getKart(i) && world->getKart(i)->isGhostKart())
+            rival_ghosts++;
+    }
+
+    std::string clip_summary;
+    for (size_t i = 0; i < m_clips.size(); i++)
+    {
+        if (i > 0)
+            clip_summary += ", ";
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "L%d:%s@%.1fs(%s)",
+                      m_clips[i].m_lap,
+                      eventTypeName(m_clips[i].m_event_type),
+                      m_clips[i].m_peak_time,
+                      m_clips[i].m_camera_style == CAM_TRACKSIDE_TV ? "tv" : "follow");
+        clip_summary += buf;
+    }
+
+    const float run_dur = subject.getTime(subject.m_count - 1) - subject.getTime(0);
+    Log::info("HighlightDirector",
+              "Prepared %u highlight clips for Time Trial "
+              "(watching_replay=%d, subject_kart=%d/%u, rivals=%u, "
+              "frames=%u, dur=%.1fs, clips=[%s]).",
+              (unsigned int)m_clips.size(),
+              (int)watching_replay, m_subject_kart_id, world->getNumKarts(),
+              rival_ghosts, subject.m_count, run_dur, clip_summary.c_str());
     return true;
 #endif
 }   // tryStart
@@ -332,13 +472,26 @@ bool HighlightDirector::buildHighlights(const TimelineView& subject)
     World* world = World::getWorld();
     Track* track = Track::getCurrentTrack();
     if (!world || !track)
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: missing world/track (world=%d, track=%d).",
+                  world ? 1 : 0, track ? 1 : 0);
         return false;
+    }
 
     const float t_first = subject.getTime(0);
     float finish_time   = subject.getTime(subject.m_count - 1);
-    AbstractKart* subj_kart = world->getKart(0);
+    AbstractKart* subj_kart =
+        (m_subject_kart_id >= 0 && (unsigned int)m_subject_kart_id < world->getNumKarts())
+        ? world->getKart((unsigned int)m_subject_kart_id)
+        : NULL;
     if (!subj_kart)
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: invalid subject kart index %d (num_karts=%u).",
+                  m_subject_kart_id, world->getNumKarts());
         return false;
+    }
 
     if (!m_subject_is_ghost && subj_kart->hasFinishedRace() &&
         subj_kart->getFinishTime() > t_first + 2.0f)
@@ -348,7 +501,13 @@ bool HighlightDirector::buildHighlights(const TimelineView& subject)
 
     const float total_dur = finish_time - t_first;
     if (total_dur < MIN_RUN_DURATION)
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: run too short (dur=%.2fs < %.2fs, "
+                  "t_first=%.2fs, finish=%.2fs, frames=%u).",
+                  total_dur, MIN_RUN_DURATION, t_first, finish_time, subject.m_count);
         return false;
+    }
 
     const float track_len = std::max(1.0f, track->getTrackLength());
     const int num_laps = std::max(1, RaceManager::get()->getNumLaps());
@@ -372,7 +531,7 @@ bool HighlightDirector::buildHighlights(const TimelineView& subject)
     const unsigned int num_karts = world->getNumKarts();
     for (unsigned int i = 0; i < num_karts; i++)
     {
-        if (m_subject_is_ghost && i == 0)
+        if ((int)i == m_subject_kart_id)
             continue;
         GhostKart* gk = dynamic_cast<GhostKart*>(world->getKart(i));
         if (!gk) continue;
@@ -429,7 +588,12 @@ bool HighlightDirector::buildHighlights(const TimelineView& subject)
     // Discretize the run into BIN_DT buckets
     const int num_bins = (int)std::ceil(total_dur / BIN_DT);
     if (num_bins < 15)
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: too few timeline bins (%d < 15, dur=%.2fs).",
+                  num_bins, total_dur);
         return false;
+    }
 
     struct BinSample
     {
@@ -900,7 +1064,13 @@ bool HighlightDirector::buildHighlights(const TimelineView& subject)
     }
 
     if (picked.empty())
+    {
+        Log::warn("HighlightDirector",
+                  "Skipped highlights: no valid highlight windows selected "
+                  "(dur=%.2fs, bins=%d, rivals=%u).",
+                  total_dur, num_bins, (unsigned int)rivals.size());
         return false;
+    }
 
     // Sort chronologically so the reel tells the story of the race lap by lap
     std::sort(picked.begin(), picked.end(),
@@ -1113,9 +1283,10 @@ void HighlightDirector::beginClipPlayback(unsigned int clip_idx)
     }
 
     World* world = World::getWorld();
-    if (world && !m_subject_is_ghost && world->getNumKarts() > 0)
+    if (world && !m_subject_is_ghost &&
+        m_subject_kart_id >= 0 && (unsigned int)m_subject_kart_id < world->getNumKarts())
     {
-        if (Kart* pk = dynamic_cast<Kart*>(world->getKart(0)))
+        if (Kart* pk = dynamic_cast<Kart*>(world->getKart((unsigned int)m_subject_kart_id)))
         {
             pk->setHighlightReplayMode(true);
             pk->clearSkidMarks();
@@ -1154,7 +1325,7 @@ void HighlightDirector::applyFrameAtTime(const TimelineView& subject,
                 k->update(fake_ticks);
             }
         }
-        else if (!m_subject_is_ghost && i == 0)
+        else if (!m_subject_is_ghost && (int)i == m_subject_kart_id)
         {
             if (Kart* pk = dynamic_cast<Kart*>(k))
             {
