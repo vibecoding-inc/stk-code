@@ -41,6 +41,10 @@
 #endif
 
 // ----------------------------------------------------------------------------
+constexpr float DiscordAvatarManager::BILLBOARD_FADE_START;
+constexpr float DiscordAvatarManager::BILLBOARD_FADE_END;
+
+// ----------------------------------------------------------------------------
 irr::video::ITexture* DiscordAvatarManager::resolveTexture(const UserEntry& e)
 {
 #ifndef SERVER_ONLY
@@ -222,6 +226,24 @@ irr::video::ITexture* DiscordAvatarManager::getAvatarTextureForKart(
 }   // getAvatarTextureForKart
 
 // ----------------------------------------------------------------------------
+float DiscordAvatarManager::computeProximityAlpha(
+    const irr::core::vector3df& billboard_pos,
+    const irr::core::vector3df& camera_pos,
+    float fade_start,
+    float fade_end)
+{
+    if (fade_end <= fade_start)
+        return 1.0f;
+    const float dist = billboard_pos.getDistanceFrom(camera_pos);
+    if (dist <= fade_start)
+        return 0.0f;
+    if (dist >= fade_end)
+        return 1.0f;
+    const float t = (dist - fade_start) / (fade_end - fade_start);
+    return t * t * (3.0f - 2.0f * t);
+}   // computeProximityAlpha
+
+// ----------------------------------------------------------------------------
 void DiscordAvatarManager::attachAvatarBillboard(AbstractKart* kart)
 {
 #ifndef SERVER_ONLY
@@ -238,9 +260,11 @@ void DiscordAvatarManager::attachAvatarBillboard(AbstractKart* kart)
     irr::scene::ISceneNode* avatar_node = irr_driver->addBillboard(
         irr::core::dimension2d<irr::f32>(0.75f, 0.75f),
         it->second.avatar_path,
-        kart->getNode());
+        kart->getNode(),
+        /*alpha_blend*/true);
     if (avatar_node)
     {
+        avatar_node->setName("discord_avatar");
         avatar_node->setPosition(irr::core::vector3df(0.0f, 2.35f, 0.0f));
     }
     else
@@ -273,6 +297,7 @@ void DiscordAvatarManager::attachGhostBillboards(GhostKart* ghost)
                 ghost->getNode(), irr_driver->getSceneManager(), -1,
                 irr::core::vector3df(0.0f, 1.55f, 0.0f),
                 irr::core::vector3df(0.45f, 0.45f, 0.45f));
+            tb->setCloseFade(BILLBOARD_FADE_START, BILLBOARD_FADE_END);
             if (CVS->isGLSL())
                 tb->init(name, bold_face);
             else

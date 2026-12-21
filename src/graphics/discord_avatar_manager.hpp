@@ -20,6 +20,7 @@
 #define HEADER_DISCORD_AVATAR_MANAGER_HPP
 
 #include "irrString.h"
+#include <vector3d.h>
 
 #include <cstdint>
 #include <string>
@@ -100,6 +101,17 @@ public:
 
     /** Returns the circular Discord avatar texture for a kart (via its controller name), or nullptr. */
     irr::video::ITexture* getAvatarTextureForKart(const AbstractKart* kart);
+
+    /** Distance (in world units/meters) from active camera where 3D kart
+     *  avatar & name billboards finish fading to 0% / start fading from 100%. */
+    static constexpr float BILLBOARD_FADE_START = 4.5f;
+    static constexpr float BILLBOARD_FADE_END   = 11.5f;
+
+    /** Smoothstep proximity opacity in [0, 1] based on distance to active camera. */
+    static float computeProximityAlpha(const irr::core::vector3df& billboard_pos,
+                                       const irr::core::vector3df& camera_pos,
+                                       float fade_start = BILLBOARD_FADE_START,
+                                       float fade_end   = BILLBOARD_FADE_END);
 
     /** Attaches a 3D circular Discord avatar billboard above a kart (if `<@id>` has an avatar). */
     void attachAvatarBillboard(AbstractKart* kart);

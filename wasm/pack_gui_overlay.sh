@@ -1,9 +1,9 @@
 #!/bin/bash
 #
 # Pack lightweight overlays that run independently of wasm/pack_assets.sh so
-# .stkgui and translation (.po) edits never invalidate the heavy stk-assets
-# cache in CI or bust players' 100+ MB IndexedDB asset caches:
-#   1. wasm/web/game/data_gui.tar.gz (~26 KB): data/gui/screens + data/gui/dialogs
+# .stkgui, shader, and translation (.po) edits never invalidate the heavy
+# stk-assets cache in CI or bust players' 100+ MB IndexedDB asset caches:
+#   1. wasm/web/game/data_gui.tar.gz (~60 KB): data/gui/screens + data/gui/dialogs + data/shaders
 #   2. wasm/web/game/data_po.tar.gz (~2.6 MB) + data_po_version.txt: data/po/*.po
 #      (cached separately in IndexedDB by data_po_version.txt)
 
@@ -18,8 +18,8 @@ PO_VERSION_PATH="$OUT_DIR/data_po_version.txt"
 
 mkdir -p "$OUT_DIR"
 # Pack with leading "./" so entries match pack_assets.sh's layout
-# (./gui/screens/..., ./gui/dialogs/...) when untarred over /data.
-tar -cf - -C "$SRC_DIR/data" ./gui/screens ./gui/dialogs | gzip -9 -n - > "$OUT_PATH"
+# (./gui/screens/..., ./gui/dialogs/..., ./shaders/...) when untarred over /data.
+tar -cf - -C "$SRC_DIR/data" ./gui/screens ./gui/dialogs ./shaders | gzip -9 -n - > "$OUT_PATH"
 echo "Packed GUI overlay ($(du -h "$OUT_PATH" | cut -f1)) to $OUT_PATH"
 
 # Pack translation catalogs (.po only). Derive data_po_version.txt from the

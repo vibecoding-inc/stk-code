@@ -18,6 +18,7 @@
 #ifndef SERVER_ONLY
 
 #include "graphics/stk_text_billboard.hpp"
+#include "graphics/discord_avatar_manager.hpp"
 #include "graphics/sp/sp_base.hpp"
 #include "graphics/central_settings.hpp"
 #include "graphics/irr_driver.hpp"
@@ -101,6 +102,18 @@ void STKTextBillboard::updateAbsolutePosition()
             SP::SPInstancedData(AbsoluteTransformation, 0, 0, 0, 0);
     }
 }   // updateAbsolutePosition
+
+// ----------------------------------------------------------------------------
+void STKTextBillboard::updateProximityOpacity(const core::vector3df& cam_pos)
+{
+    if (m_fade_end <= m_fade_start)
+    {
+        m_opacity = 1.0f;
+        return;
+    }
+    m_opacity = DiscordAvatarManager::computeProximityAlpha(
+        getAbsolutePosition(), cam_pos, m_fade_start, m_fade_end);
+}   // updateProximityOpacity
 
 // ----------------------------------------------------------------------------
 void STKTextBillboard::init(const core::stringw& text, FontWithFace* face)

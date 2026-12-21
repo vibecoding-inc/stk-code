@@ -38,6 +38,7 @@
 #include "graphics/shadow.hpp"
 #include "graphics/skid_marks.hpp"
 #include "graphics/slip_stream.hpp"
+#include "graphics/discord_avatar_manager.hpp"
 #include "graphics/stk_text_billboard.hpp"
 #include "graphics/stars.hpp"
 #include "guiengine/scalable_font.hpp"
@@ -3533,6 +3534,8 @@ void Kart::setOnScreenText(const core::stringw& text)
         getNode(), irr_driver->getSceneManager(), -1,
         core::vector3df(0.0f, 1.5f, 0.0f),
         core::vector3df(0.5f, 0.5f, 0.5f));
+    tb->setCloseFade(DiscordAvatarManager::BILLBOARD_FADE_START,
+                     DiscordAvatarManager::BILLBOARD_FADE_END);
     if (CVS->isGLSL())
         tb->init(text, bold_face);
     else

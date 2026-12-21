@@ -21,6 +21,7 @@
 #include "config/stk_config.hpp"
 #include "config/user_config.hpp"
 #include "graphics/cpu_particle_manager.hpp"
+#include "graphics/discord_avatar_manager.hpp"
 #include "graphics/irr_driver.hpp"
 #include "graphics/lod_node.hpp"
 #include "graphics/shaders.hpp"
@@ -32,6 +33,7 @@
 #include "tracks/track.hpp"
 #include "utils/profiler.hpp"
 
+#include <cstring>
 #include <numeric>
 
 #include <ICameraSceneNode.h>
@@ -180,6 +182,16 @@ void DrawCalls::parseSceneManager(core::array<scene::ISceneNode*> &List,
             dynamic_cast<scene::IBillboardSceneNode*>(List[i]))
         {
             node->updateAbsolutePosition();
+            if (cam && node->getName() &&
+                std::strcmp(node->getName(), "discord_avatar") == 0)
+            {
+                const float alpha = DiscordAvatarManager::computeProximityAlpha(
+                    node->getAbsolutePosition(), cam->getPosition());
+                if (alpha <= 0.004f)
+                    continue;
+                const irr::u32 a = (irr::u32)(alpha * 255.0f + 0.5f);
+                node->setColor(video::SColor(a, 255, 255, 255));
+            }
             if (!isCulledPrecise(cam, List[i]))
                 CPUParticleManager::getInstance()->addBillboardNode(node);
             continue;
@@ -188,6 +200,12 @@ void DrawCalls::parseSceneManager(core::array<scene::ISceneNode*> &List,
             dynamic_cast<STKTextBillboard*>(List[i]))
         {
             tb->updateAbsolutePosition();
+            if (cam)
+            {
+                tb->updateProximityOpacity(cam->getPosition());
+                if (tb->getOpacity() <= 0.004f)
+                    continue;
+            }
             if (!isCulledPrecise(cam, List[i], irr_driver->getBoundingBoxesViz()))
                 TextBillboardDrawer::addTextBillboard(tb);
             continue;

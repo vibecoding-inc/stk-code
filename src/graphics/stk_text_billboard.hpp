@@ -98,6 +98,12 @@ private:
 
     IMeshSceneNode* m_ge_node;
 
+    float m_opacity = 1.0f;
+
+    float m_fade_start = 0.0f;
+
+    float m_fade_end = 0.0f;
+
     // ------------------------------------------------------------------------
     float getDefaultScale(FontWithFace* face);
     // ------------------------------------------------------------------------
@@ -166,6 +172,16 @@ public:
         glBindBuffer(GL_ARRAY_BUFFER, 0);
 #endif
     }
+    // ------------------------------------------------------------------------
+    void setCloseFade(float fade_start, float fade_end)
+    {
+        m_fade_start = fade_start;
+        m_fade_end = fade_end;
+    }
+    // ------------------------------------------------------------------------
+    void updateProximityOpacity(const core::vector3df& cam_pos);
+    // ------------------------------------------------------------------------
+    float getOpacity() const                              { return m_opacity; }
     // ------------------------------------------------------------------------
     static void updateAllTextBillboards();
 };

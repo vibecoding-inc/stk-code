@@ -1545,7 +1545,8 @@ PerCameraNode *IrrDriver::addPerCameraNode(scene::ISceneNode* node,
  */
 scene::ISceneNode *IrrDriver::addBillboard(const core::dimension2d< f32 > size,
                                            const std::string& tex_name,
-                                           scene::ISceneNode* parent)
+                                           scene::ISceneNode* parent,
+                                           bool alpha_blend)
 {
     scene::IBillboardSceneNode* node;
     node = m_scene_manager->addBillboardSceneNode(parent, size);
@@ -1555,6 +1556,9 @@ scene::ISceneNode *IrrDriver::addBillboard(const core::dimension2d< f32 > size,
     Material* m = material_manager->getMaterial(tex_name, full_path,
         /*make_permanent*/false, /*complain_if_not_found*/true,
         /*strip_path*/full_path, /*install*/false);
+
+    if (alpha_blend)
+        m->setShaderName("alphablend");
 
     video::ITexture* tex = m->getTexture(true/*srgb*/,
         m->getShaderName() == "additive" ||

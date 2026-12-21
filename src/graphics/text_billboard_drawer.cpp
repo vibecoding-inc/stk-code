@@ -32,7 +32,7 @@ std::unordered_set<STKTextBillboard*> g_tbs_update;
 // ============================================================================
 /** A Shader to render text billboard.
 */
-class TBRenderer : public TextureShader<TBRenderer, 1>
+class TBRenderer : public TextureShader<TBRenderer, 1, float>
 {
 public:
     TBRenderer()
@@ -40,7 +40,7 @@ public:
         loadProgram(PARTICLES_RENDERING,
                     GL_VERTEX_SHADER,   "sp_pass.vert",
                     GL_FRAGMENT_SHADER, "sp_text_billboard.frag");
-        assignUniforms();
+        assignUniforms("opacity");
         assignSamplerNames(0, "font_texture",
             ST_TRILINEAR_ANISOTROPIC_FILTERED);
     }   // TBRenderer
@@ -65,9 +65,12 @@ void drawAll()
         return;
     }
     glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
     glEnable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     TBRenderer::getInstance()->use();
     for (auto& p : g_tbs)
     {
@@ -75,9 +78,14 @@ void drawAll()
             ->setTextureUnits(p.first->getTextureHandler());
         for (auto* q : p.second)
         {
+            const float opacity = q->getOpacity();
+            if (opacity <= 0.004f)
+                continue;
+            TBRenderer::getInstance()->setUniforms(opacity);
             q->draw(p.first);
         }
     }
+    glDisable(GL_BLEND);
 }   // drawAll
 
 // ----------------------------------------------------------------------------
