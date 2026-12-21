@@ -89,6 +89,8 @@ Flyable::Flyable(AbstractKart *kart, PowerupManager::PowerupType type,
     // It will be reset for each state restore
     m_has_server_state = true;
     m_last_deleted_ticks = -1;
+    m_replay_proj_id = 0;
+    m_replay_hit_kart = false;
 
     // Add the graphical model
 #ifndef SERVER_ONLY
@@ -555,6 +557,8 @@ bool Flyable::hit(AbstractKart *kart_hit, PhysicalObject* object)
     // the owner of this flyable should not be hit by his own flyable
     if(isOwnerImmunity(kart_hit)) return false;
     m_has_hit_something=true;
+    if (kart_hit != NULL)
+        m_replay_hit_kart = true;
 
     return true;
 
@@ -732,6 +736,7 @@ void Flyable::restoreState(BareNetworkString *buffer, int count)
     m_ticks_since_thrown = ticks_since_thrown_animation & 32767;
     m_has_server_state = true;
     m_has_hit_something = false;
+    m_replay_hit_kart   = false;
 }   // restoreState
 
 // ----------------------------------------------------------------------------
@@ -785,6 +790,7 @@ void Flyable::onFireFlyable()
 
     m_ticks_since_thrown = 0;
     m_has_hit_something = false;
+    m_replay_hit_kart   = false;
     m_has_server_state = true;
     m_deleted_once = false;
     m_last_deleted_ticks = -1;

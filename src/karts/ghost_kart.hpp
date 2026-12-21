@@ -51,6 +51,11 @@ private:
     unsigned int                             m_last_egg_idx;
 
     bool m_finish_computed;
+    bool m_replay_squashed;
+    bool m_replay_bubblegum;
+    bool m_replay_bubblegum_nolok;
+    bool m_replay_rescued;
+    bool m_replay_in_cannon;
 
     // ----------------------------------------------------------------------------
     /** Compute the time at which the ghost finished the race */
@@ -115,6 +120,16 @@ public:
                                                   { return m_all_bonus_info; }
     const std::vector<ReplayBase::KartReplayEvent>& getAllReplayEvents() const
                                                { return m_all_replay_events; }
+    // ------------------------------------------------------------------------
+    void setReplaySquashed(bool squashed);
+    void setReplayBubblegum(bool active, bool nolok = false);
+    void setReplayRescued(bool active)          { m_replay_rescued = active; }
+    void setReplayInCannon(bool active)       { m_replay_in_cannon = active; }
+    void resetReplayStates();
+    bool isReplaySquashed() const               { return m_replay_squashed; }
+    bool isReplayBubblegum() const             { return m_replay_bubblegum; }
+    bool isReplayRescued() const                 { return m_replay_rescued; }
+    bool isReplayInCannon() const              { return m_replay_in_cannon; }
 };   // GhostKart
 #endif
 

@@ -160,6 +160,12 @@ protected:
     /* For debugging purpose */
     int               m_created_ticks;
 
+    /** Assigned by ReplayRecorder when recording active projectiles. */
+    uint32_t          m_replay_proj_id;
+
+    /** True if hit() was triggered by a kart (used for replay end_reason). */
+    bool              m_replay_hit_kart;
+
     void              getClosestKart(const AbstractKart **minKart,
                                      float *minDistSquared,
                                      Vec3 *minDelta,
@@ -274,6 +280,16 @@ public:
     virtual void onDeleteFlyable();
     // ------------------------------------------------------------------------
     void setCreatedTicks(int ticks)                { m_created_ticks = ticks; }
+    // ------------------------------------------------------------------------
+    uint32_t getReplayProjId() const              { return m_replay_proj_id; }
+    void     setReplayProjId(uint32_t id)         { m_replay_proj_id = id; }
+    bool     didReplayHitKart() const             { return m_replay_hit_kart; }
+    // ------------------------------------------------------------------------
+    static scene::IMesh* getModel(PowerupManager::PowerupType type)
+    {
+        return (type >= 0 && type < PowerupManager::POWERUP_MAX)
+             ? m_st_model[type] : NULL;
+    }
 };   // Flyable
 
 #endif

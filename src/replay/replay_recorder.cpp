@@ -22,12 +22,17 @@
 #include "config/stk_config.hpp"
 #include "io/file_manager.hpp"
 #include "items/attachment.hpp"
+#include "items/flyable.hpp"
 #include "items/item_manager.hpp"
 #include "items/powerup.hpp"
 #include "items/powerup_manager.hpp"
+#include "items/projectile_manager.hpp"
 #include "guiengine/message_queue.hpp"
+#include "karts/cannon_animation.hpp"
 #include "karts/controller/player_controller.hpp"
 #include "karts/ghost_kart.hpp"
+#include "karts/kart.hpp"
+#include "karts/rescue_animation.hpp"
 #include "karts/skidding.hpp"
 #include "karts/kart_gfx.hpp"
 #include "modes/easter_egg_hunt.hpp"
@@ -57,6 +62,8 @@ ReplayRecorder::ReplayRecorder()
     m_complete_replay = false;
     m_incorrect_replay = false;
     m_previous_steer   = 0.0f;
+    m_next_proj_id     = 1;
+    m_total_proj_frames = 0;
 
     assert(stk_config->m_replay_max_frames >= 0);
     m_max_frames = stk_config->m_replay_max_frames;
@@ -79,6 +86,14 @@ void ReplayRecorder::reset()
     m_bonus_info.clear();
     m_kart_replay_event.clear();
     m_world_events.clear();
+    m_prev_squashed.clear();
+    m_prev_bubblegum.clear();
+    m_prev_bubblegum_nolok.clear();
+    m_prev_rescued.clear();
+    m_prev_cannon.clear();
+    m_next_proj_id      = 1;
+    m_total_proj_frames = 0;
+    m_proj_id_to_index.clear();
     m_count_transforms.clear();
     m_last_saved_time.clear();
 
@@ -111,6 +126,12 @@ void ReplayRecorder::init()
 
     m_count_transforms.resize(RaceManager::get()->getNumberOfKarts(), 0);
     m_last_saved_time.resize(RaceManager::get()->getNumberOfKarts(), -1.0f);
+    const unsigned int n_karts = RaceManager::get()->getNumberOfKarts();
+    m_prev_squashed.assign(n_karts, 0);
+    m_prev_bubblegum.assign(n_karts, 0);
+    m_prev_bubblegum_nolok.assign(n_karts, 0);
+    m_prev_rescued.assign(n_karts, 0);
+    m_prev_cannon.assign(n_karts, 0);
 
 }   // init
 
@@ -135,6 +156,56 @@ void ReplayRecorder::update(int ticks)
         if (kart->isEliminated() && single_player) return;
 
         if (kart->isGhostKart()) continue;
+
+        // Track edge-triggered transient kart states every tick (Phase 2) so
+        // short states aren't missed between adaptive transform keyframes.
+        if (i < m_prev_squashed.size() &&
+            (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()))
+        {
+            const uint8_t cur_squashed = kart->isSquashed() ? 1 : 0;
+            if (cur_squashed != m_prev_squashed[i])
+            {
+                m_prev_squashed[i] = cur_squashed;
+                recordKartState((int)i, FxReplayEvent::KSE_SQUASH,
+                                cur_squashed ? 1.0f : 0.0f);
+            }
+
+            const Kart* concrete_kart = dynamic_cast<const Kart*>(kart);
+            const uint8_t cur_goo =
+                (concrete_kart && concrete_kart->isAffectedByBubblegum()) ? 1 : 0;
+            const uint8_t cur_goo_nolok =
+                (cur_goo && concrete_kart->hasCaughtNolokBubblegum()) ? 1 : 0;
+            if (cur_goo != m_prev_bubblegum[i] ||
+                (cur_goo && cur_goo_nolok != m_prev_bubblegum_nolok[i]))
+            {
+                const int goo_code = (cur_goo ? cur_goo_nolok : m_prev_bubblegum_nolok[i])
+                    ? FxReplayEvent::KSE_BUBBLEGUM_GOO_NOLOK
+                    : FxReplayEvent::KSE_BUBBLEGUM_GOO;
+                m_prev_bubblegum[i]       = cur_goo;
+                m_prev_bubblegum_nolok[i] = cur_goo_nolok;
+                recordKartState((int)i, goo_code, cur_goo ? 1.0f : 0.0f);
+            }
+
+            const AbstractKartAnimation* ka = kart->getKartAnimation();
+            const uint8_t cur_rescued =
+                (ka && dynamic_cast<const RescueAnimation*>(ka) != NULL) ? 1 : 0;
+            if (cur_rescued != m_prev_rescued[i])
+            {
+                m_prev_rescued[i] = cur_rescued;
+                recordKartState((int)i, FxReplayEvent::KSE_RESCUE,
+                                cur_rescued ? 1.0f : 0.0f);
+            }
+
+            const uint8_t cur_cannon =
+                (ka && dynamic_cast<const CannonAnimation*>(ka) != NULL) ? 1 : 0;
+            if (cur_cannon != m_prev_cannon[i])
+            {
+                m_prev_cannon[i] = cur_cannon;
+                recordKartState((int)i, FxReplayEvent::KSE_CANNON,
+                                cur_cannon ? 1.0f : 0.0f);
+            }
+        }
+
         // Keep replay timestamps strictly monotonic across network rewinds
         if (m_last_saved_time[i] >= 0.0f && time <= m_last_saved_time[i])
             continue;
@@ -418,6 +489,195 @@ void ReplayRecorder::recordItemSwitch(float duration_sec)
 }   // recordItemSwitch
 
 //-----------------------------------------------------------------------------
+void ReplayRecorder::pruneFutureFxEvents(float time)
+{
+    auto& events = m_world_events.m_fx_events;
+    while (!events.empty() && events.back().m_time > time)
+        events.pop_back();
+}   // pruneFutureFxEvents
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordWorldFx(int fx_code, const Vec3& xyz)
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    const float time = world->getTime();
+    pruneFutureFxEvents(time);
+    if (m_world_events.m_fx_events.size() >= MAX_REPLAY_FX_EVENTS)
+        return;
+
+    FxReplayEvent ev;
+    ev.m_kind = FxReplayEvent::FXK_WORLD_FX;
+    ev.m_time = time;
+    ev.m_code = fx_code;
+    ev.m_xyz  = xyz;
+    m_world_events.m_fx_events.push_back(ev);
+}   // recordWorldFx
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordKartState(int world_kart_id, int state_code,
+                                     float param)
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    const float time = world->getTime();
+    pruneFutureFxEvents(time);
+    if (m_world_events.m_fx_events.size() >= MAX_REPLAY_FX_EVENTS)
+        return;
+
+    FxReplayEvent ev;
+    ev.m_kind       = FxReplayEvent::FXK_KART_STATE;
+    ev.m_time       = time;
+    ev.m_kart_index = world_kart_id;
+    ev.m_code       = state_code;
+    ev.m_param      = param;
+    m_world_events.m_fx_events.push_back(ev);
+}   // recordKartState
+
+//-----------------------------------------------------------------------------
+uint32_t ReplayRecorder::recordProjectileSpawn(PowerupManager::PowerupType type,
+                                               int world_kart_id,
+                                               const Vec3& xyz,
+                                               const btQuaternion& rot)
+{
+    if (m_incorrect_replay || m_complete_replay) return 0;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return 0;
+    World* world = World::getWorld();
+    if (!world) return 0;
+
+    const int powerup_code = enumToCode(type);
+    if (powerup_code <= 0) return 0;
+    if (m_world_events.m_projectiles.size() >= MAX_REPLAY_PROJECTILES ||
+        m_total_proj_frames >= MAX_REPLAY_PROJECTILE_FRAMES)
+        return 0;
+
+    const float time = world->getTime();
+    const uint32_t pid = m_next_proj_id++;
+
+    ProjectileReplayTrack track;
+    track.m_proj_id      = pid;
+    track.m_powerup_code = powerup_code;
+    track.m_owner_kart   = world_kart_id;
+    track.m_spawn_time   = time;
+    track.m_end_time     = time;
+    track.m_end_reason   = ProjectileReplayTrack::END_EXPIRED;
+    track.m_ended        = false;
+
+    ProjectileReplayFrame f;
+    f.m_time = time;
+    f.m_xyz  = xyz;
+    f.m_rot  = rot;
+    track.m_frames.push_back(f);
+    m_total_proj_frames++;
+
+    const size_t idx = m_world_events.m_projectiles.size();
+    m_world_events.m_projectiles.push_back(std::move(track));
+    m_proj_id_to_index[pid] = idx;
+    return pid;
+}   // recordProjectileSpawn
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::sampleProjectiles()
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    if (NetworkConfig::get()->isNetworking() && !NetworkConfig::get()->isServer())
+        return;
+
+    World* world = World::getWorld();
+    ProjectileManager* pm = ProjectileManager::get();
+    if (!world || !pm) return;
+
+    const float time = world->getTime();
+    // ~15 Hz keyframe sampling for smooth projectile playback at low size cost.
+    const float PROJ_SAMPLE_DT = 1.0f / 15.0f;
+
+    const auto& active = pm->getActiveProjectiles();
+    for (const auto& kv : active)
+    {
+        const std::shared_ptr<Flyable>& fly = kv.second;
+        if (!fly || !fly->hasServerState())
+            continue;
+        const uint32_t pid = fly->getReplayProjId();
+        if (pid == 0)
+            continue;
+
+        auto it = m_proj_id_to_index.find(pid);
+        if (it == m_proj_id_to_index.end())
+            continue;
+
+        ProjectileReplayTrack& track = m_world_events.m_projectiles[it->second];
+        if (track.m_ended)
+            continue;
+        if (m_total_proj_frames >= MAX_REPLAY_PROJECTILE_FRAMES)
+            break;
+
+        if (!track.m_frames.empty())
+        {
+            const float last_t = track.m_frames.back().m_time;
+            if (time <= last_t || (time - last_t) < PROJ_SAMPLE_DT)
+                continue;
+        }
+
+        ProjectileReplayFrame f;
+        f.m_time = time;
+        f.m_xyz  = fly->getXYZ();
+        f.m_rot  = fly->getRotation();
+        track.m_frames.push_back(f);
+        track.m_end_time = time;
+        m_total_proj_frames++;
+    }
+}   // sampleProjectiles
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordProjectileEnd(uint32_t proj_id, int end_reason,
+                                         const Vec3& xyz,
+                                         const btQuaternion& rot)
+{
+    if (proj_id == 0 || m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    auto it = m_proj_id_to_index.find(proj_id);
+    if (it == m_proj_id_to_index.end())
+        return;
+
+    ProjectileReplayTrack& track = m_world_events.m_projectiles[it->second];
+    if (track.m_ended)
+        return;
+
+    const float time = world->getTime();
+    track.m_end_time   = std::max(track.m_spawn_time, time);
+    track.m_end_reason = end_reason;
+    track.m_ended      = true;
+
+    if (track.m_frames.empty() || track.m_frames.back().m_time < track.m_end_time)
+    {
+        if (m_total_proj_frames < MAX_REPLAY_PROJECTILE_FRAMES)
+        {
+            ProjectileReplayFrame f;
+            f.m_time = track.m_end_time;
+            f.m_xyz  = xyz;
+            f.m_rot  = rot;
+            track.m_frames.push_back(f);
+            m_total_proj_frames++;
+        }
+    }
+    else
+    {
+        track.m_frames.back().m_xyz = xyz;
+        track.m_frames.back().m_rot = rot;
+    }
+}   // recordProjectileEnd
+
+//-----------------------------------------------------------------------------
 /** Compute the replay's UID ; partly based on race data ; partly randomly
  */
 uint64_t ReplayRecorder::computeUID(float min_time)
@@ -660,6 +920,77 @@ bool ReplayRecorder::writeReplayFile(bool full_path, float* out_min_time)
                     case ItemReplayEvent::IRE_SWITCH:
                         fprintf(fd, "S %f %f\n", ev.m_time, ev.m_duration);
                         break;
+                }
+            }
+        }
+
+        if (!m_world_events.m_fx_events.empty())
+        {
+            fprintf(fd, "section: fx_events %u\n",
+                    (unsigned int)m_world_events.m_fx_events.size());
+            for (const auto& ev : m_world_events.m_fx_events)
+            {
+                if (ev.m_kind == FxReplayEvent::FXK_WORLD_FX)
+                {
+                    fprintf(fd, "E %f %d %f %f %f\n",
+                            ev.m_time, ev.m_code,
+                            ev.m_xyz.getX(), ev.m_xyz.getY(), ev.m_xyz.getZ());
+                }
+                else
+                {
+                    int mapped_kart = -1;
+                    if (ev.m_kart_index >= 0 &&
+                        (unsigned int)ev.m_kart_index < world_to_recorded.size())
+                    {
+                        mapped_kart = world_to_recorded[ev.m_kart_index];
+                    }
+                    fprintf(fd, "K %f %d %d %f\n",
+                            ev.m_time, mapped_kart, ev.m_code, ev.m_param);
+                }
+            }
+        }
+
+        size_t proj_line_count = 0;
+        for (const auto& tr : m_world_events.m_projectiles)
+        {
+            if (!tr.m_frames.empty())
+                proj_line_count += 1 + tr.m_frames.size();
+        }
+        if (proj_line_count > 0)
+        {
+            fprintf(fd, "section: projectiles %u\n",
+                    (unsigned int)proj_line_count);
+            for (const auto& tr : m_world_events.m_projectiles)
+            {
+                if (tr.m_frames.empty())
+                    continue;
+                int mapped_owner = -1;
+                if (tr.m_owner_kart >= 0 &&
+                    (unsigned int)tr.m_owner_kart < world_to_recorded.size())
+                {
+                    mapped_owner = world_to_recorded[tr.m_owner_kart];
+                }
+                const float end_t = tr.m_ended
+                    ? tr.m_end_time
+                    : tr.m_frames.back().m_time;
+                const int end_r = tr.m_ended
+                    ? tr.m_end_reason
+                    : (int)ProjectileReplayTrack::END_EXPIRED;
+                fprintf(fd, "P %u %d %d %f %f %d\n",
+                        (unsigned int)tr.m_proj_id,
+                        tr.m_powerup_code,
+                        mapped_owner,
+                        tr.m_spawn_time,
+                        end_t,
+                        end_r);
+                for (const auto& f : tr.m_frames)
+                {
+                    fprintf(fd, "F %u %f %f %f %f %f %f %f %f\n",
+                            (unsigned int)tr.m_proj_id,
+                            f.m_time,
+                            f.m_xyz.getX(), f.m_xyz.getY(), f.m_xyz.getZ(),
+                            f.m_rot.getX(), f.m_rot.getY(),
+                            f.m_rot.getZ(), f.m_rot.getW());
                 }
             }
         }

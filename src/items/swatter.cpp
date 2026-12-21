@@ -40,8 +40,11 @@
 #include "karts/explosion_animation.hpp"
 #include "karts/kart_properties.hpp"
 #include "modes/capture_the_flag.hpp"
+#include "network/network_config.hpp"
 #include "network/network_string.hpp"
 #include "network/rewind_manager.hpp"
+#include "race/race_manager.hpp"
+#include "replay/replay_recorder.hpp"
 
 #include <IAnimatedMeshSceneNode.h>
 
@@ -426,6 +429,17 @@ void Swatter::squashThingsAround()
                 PlayerManager::increaseAchievement(AchievementsStatus::ALL_HITS_1RACE, 1);
             }
         }
+    }
+
+    if (has_created_explosion_animation &&
+        !RewindManager::get()->isRewinding() &&
+        RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+        (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+        !m_kart->isGhostKart())
+    {
+        ReplayRecorder::get()->recordWorldFx(
+            ReplayBase::FxReplayEvent::FX_EXPLOSION,
+            m_kart->getXYZ());
     }
 
     if (!GUIEngine::isNoGraphics() && has_created_explosion_animation &&

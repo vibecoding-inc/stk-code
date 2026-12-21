@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <string>
 #include <cinttypes>
+#include <unordered_map>
 
 ReplayPlay::SortOrder ReplayPlay::m_sort_order = ReplayPlay::SO_DEFAULT;
 ReplayPlay *ReplayPlay::m_replay_play = NULL;
@@ -535,6 +536,121 @@ void ReplayPlay::readTrailingExtensions(FILE *fd, bool load_world_events,
                 else
                 {
                     Log::warn("Replay", "Ignoring unknown item_events record: %s", s);
+                }
+            }
+        }
+        else if (load_world_events && strcmp(section_name, "fx_events") == 0)
+        {
+            for (unsigned int i = 0; i < line_count; i++)
+            {
+                if (fgets(s, 1023, fd) == NULL)
+                    break;
+
+                if (s[0] == 'E')
+                {
+                    float time = 0.0f, x = 0.0f, y = 0.0f, z = 0.0f;
+                    int fx_code = 0;
+                    if (sscanf(s, "E %f %d %f %f %f",
+                               &time, &fx_code, &x, &y, &z) == 5)
+                    {
+                        if (m_world_events.m_fx_events.size() < MAX_REPLAY_FX_EVENTS)
+                        {
+                            FxReplayEvent ev;
+                            ev.m_kind = FxReplayEvent::FXK_WORLD_FX;
+                            ev.m_time = time;
+                            ev.m_code = fx_code;
+                            ev.m_xyz  = Vec3(x, y, z);
+                            m_world_events.m_fx_events.push_back(ev);
+                        }
+                    }
+                }
+                else if (s[0] == 'K')
+                {
+                    float time = 0.0f, param = 0.0f;
+                    int kart_idx = -1, state_code = 0;
+                    if (sscanf(s, "K %f %d %d %f",
+                               &time, &kart_idx, &state_code, &param) == 4)
+                    {
+                        if (m_world_events.m_fx_events.size() < MAX_REPLAY_FX_EVENTS)
+                        {
+                            FxReplayEvent ev;
+                            ev.m_kind       = FxReplayEvent::FXK_KART_STATE;
+                            ev.m_time       = time;
+                            ev.m_kart_index = (kart_idx >= 0)
+                                ? kart_idx + (int)kart_base_offset : -1;
+                            ev.m_code       = state_code;
+                            ev.m_param      = param;
+                            m_world_events.m_fx_events.push_back(ev);
+                        }
+                    }
+                }
+                else
+                {
+                    Log::warn("Replay", "Ignoring unknown fx_events record: %s", s);
+                }
+            }
+        }
+        else if (load_world_events && strcmp(section_name, "projectiles") == 0)
+        {
+            std::unordered_map<uint32_t, size_t> proj_lookup;
+            size_t total_frames = 0;
+            for (unsigned int i = 0; i < line_count; i++)
+            {
+                if (fgets(s, 1023, fd) == NULL)
+                    break;
+
+                if (s[0] == 'P')
+                {
+                    unsigned int pid = 0;
+                    int powerup_code = 0, owner_kart = -1, end_reason = 0;
+                    float spawn_t = 0.0f, end_t = 0.0f;
+                    if (sscanf(s, "P %u %d %d %f %f %d",
+                               &pid, &powerup_code, &owner_kart,
+                               &spawn_t, &end_t, &end_reason) == 6)
+                    {
+                        if (m_world_events.m_projectiles.size() < MAX_REPLAY_PROJECTILES &&
+                            proj_lookup.find((uint32_t)pid) == proj_lookup.end())
+                        {
+                            ProjectileReplayTrack tr;
+                            tr.m_proj_id      = (uint32_t)pid;
+                            tr.m_powerup_code = powerup_code;
+                            tr.m_owner_kart   = (owner_kart >= 0)
+                                ? owner_kart + (int)kart_base_offset : -1;
+                            tr.m_spawn_time   = spawn_t;
+                            tr.m_end_time     = std::max(spawn_t, end_t);
+                            tr.m_end_reason   = end_reason;
+                            tr.m_ended        = true;
+                            proj_lookup[tr.m_proj_id] = m_world_events.m_projectiles.size();
+                            m_world_events.m_projectiles.push_back(std::move(tr));
+                        }
+                    }
+                }
+                else if (s[0] == 'F')
+                {
+                    unsigned int pid = 0;
+                    float time = 0.0f;
+                    float x = 0.0f, y = 0.0f, z = 0.0f;
+                    float rx = 0.0f, ry = 0.0f, rz = 0.0f, rw = 1.0f;
+                    if (sscanf(s, "F %u %f %f %f %f %f %f %f %f",
+                               &pid, &time, &x, &y, &z,
+                               &rx, &ry, &rz, &rw) == 9)
+                    {
+                        auto it = proj_lookup.find((uint32_t)pid);
+                        if (it != proj_lookup.end() &&
+                            total_frames < MAX_REPLAY_PROJECTILE_FRAMES)
+                        {
+                            ProjectileReplayFrame f;
+                            f.m_time = time;
+                            f.m_xyz  = Vec3(x, y, z);
+                            f.m_rot  = btQuaternion(rx, ry, rz, rw);
+                            m_world_events.m_projectiles[it->second].m_frames.push_back(f);
+                            total_frames++;
+                        }
+                    }
+                }
+                else
+                {
+                    Log::warn("Replay", "Ignoring unknown projectiles record: %s", s);
                 }
             }
         }

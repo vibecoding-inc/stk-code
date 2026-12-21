@@ -100,6 +100,9 @@ public:
     // ------------------------------------------------------------------------
     void removeByUID(const std::string& uid)
                                            { m_active_projectiles.erase(uid); }
+    // ------------------------------------------------------------------------
+    const std::map<std::string, std::shared_ptr<Flyable> >&
+        getActiveProjectiles() const           { return m_active_projectiles; }
 };
 
 #endif

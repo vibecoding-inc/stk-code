@@ -21,6 +21,7 @@
 #include "graphics/camera/camera.hpp"
 #include "graphics/camera/camera_end.hpp"
 #include "graphics/discord_avatar_manager.hpp"
+#include "items/projectile_manager.hpp"
 #include "karts/controller/ghost_controller.hpp"
 #include "karts/ghost_kart.hpp"
 #include "karts/kart.hpp"
@@ -1361,6 +1362,11 @@ void HighlightDirector::applyFrameAtTime(const TimelineView& subject,
     if (world_events && !world_events->empty())
     {
         m_world_player.update(t, *world_events, /*play_sfx*/ false);
+    }
+
+    if (ProjectileManager::get())
+    {
+        ProjectileManager::get()->update(fake_ticks);
     }
 }   // applyFrameAtTime
 

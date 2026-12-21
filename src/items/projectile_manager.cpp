@@ -32,6 +32,8 @@
 #include "network/network_config.hpp"
 #include "network/network_string.hpp"
 #include "network/rewind_manager.hpp"
+#include "race/race_manager.hpp"
+#include "replay/replay_recorder.hpp"
 #include "utils/stk_process.hpp"
 #include "utils/string_utils.hpp"
 
@@ -148,6 +150,24 @@ void ProjectileManager::updateServer(int ticks)
         bool can_be_deleted = p->second->updateAndDelete(ticks);
         if (can_be_deleted)
         {
+            if (p->second->getReplayProjId() != 0 &&
+                RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+                (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+                (!RewindManager::get() || !RewindManager::get()->isRewinding()))
+            {
+                const int end_reason = !p->second->hasHit()
+                    ? (int)ReplayBase::ProjectileReplayTrack::END_EXPIRED
+                    : (p->second->didReplayHitKart()
+                        ? (int)ReplayBase::ProjectileReplayTrack::END_HIT_KART
+                        : (int)ReplayBase::ProjectileReplayTrack::END_HIT_TRACK);
+                ReplayRecorder::get()->recordProjectileEnd(
+                    p->second->getReplayProjId(),
+                    end_reason,
+                    p->second->getXYZ(),
+                    p->second->getRotation());
+                p->second->setReplayProjId(0);
+            }
+
             HitEffect* he = p->second->getHitEffect();
             if (he)
                 addHitEffect(he);
@@ -205,6 +225,19 @@ std::shared_ptr<Flyable>
     m_active_projectiles[uid] = f;
     if (RewindManager::get()->isEnabled())
         f->addForRewind(uid);
+
+    if (RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+        (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+        (!RewindManager::get() || !RewindManager::get()->isRewinding()) &&
+        (!kart || !kart->isGhostKart()))
+    {
+        uint32_t pid = ReplayRecorder::get()->recordProjectileSpawn(
+            type,
+            kart ? (int)kart->getWorldKartId() : -1,
+            f->getXYZ(),
+            f->getRotation());
+        f->setReplayProjId(pid);
+    }
 
     return f;
 }   // newProjectile

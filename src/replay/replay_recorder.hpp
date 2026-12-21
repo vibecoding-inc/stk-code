@@ -25,6 +25,7 @@
 #include "karts/controller/kart_control.hpp"
 #include "replay/replay_base.hpp"
 
+#include <unordered_map>
 #include <vector>
 
 /**
@@ -47,10 +48,23 @@ private:
     /** A separate vector of Replay Events for all other events. */
     std::vector< std::vector<KartReplayEvent> > m_kart_replay_event;
 
-    /** Trailing v4 world events (items, dropped bubblegums, switches). */
+    /** Trailing v4 world events (items, FX/kart states, projectiles). */
     WorldReplayEvents m_world_events;
 
+    /** Per-kart edge-detection state for Phase 2 transient kart states. */
+    std::vector<uint8_t> m_prev_squashed;
+    std::vector<uint8_t> m_prev_bubblegum;
+    std::vector<uint8_t> m_prev_bubblegum_nolok;
+    std::vector<uint8_t> m_prev_rescued;
+    std::vector<uint8_t> m_prev_cannon;
+
+    /** Phase 3 projectile tracking state. */
+    uint32_t                              m_next_proj_id;
+    size_t                                m_total_proj_frames;
+    std::unordered_map<uint32_t, size_t>  m_proj_id_to_index;
+
     void pruneFutureItemEvents(float time);
+    void pruneFutureFxEvents(float time);
 
     /** Time at which a transform was saved for the last time. */
     std::vector<float> m_last_saved_time;
@@ -134,6 +148,17 @@ public:
                         ItemState::ItemType type,
                         const Vec3& xyz, const Vec3& normal);
     void recordItemSwitch(float duration_sec);
+
+    void recordWorldFx(int fx_code, const Vec3& xyz);
+    void recordKartState(int world_kart_id, int state_code, float param);
+
+    uint32_t recordProjectileSpawn(PowerupManager::PowerupType type,
+                                   int world_kart_id,
+                                   const Vec3& xyz,
+                                   const btQuaternion& rot);
+    void sampleProjectiles();
+    void recordProjectileEnd(uint32_t proj_id, int end_reason,
+                             const Vec3& xyz, const btQuaternion& rot);
 
     /** Functions to encode and decode attahcments and item types,
         so that the stored value is independent from internal

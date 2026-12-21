@@ -1326,6 +1326,8 @@ void World::update(int ticks)
 
     PROFILER_PUSH_CPU_MARKER("World::update (projectiles)", 0xa0, 0x7F, 0x00);
     ProjectileManager::get()->update(ticks);
+    if(RaceManager::get()->isRecordingRace() && ReplayRecorder::get())
+        ReplayRecorder::get()->sampleProjectiles();
     PROFILER_POP_CPU_MARKER();
 
     PROFILER_PUSH_CPU_MARKER("World::update (physics)", 0xa0, 0x7F, 0x00);

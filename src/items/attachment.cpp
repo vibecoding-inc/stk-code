@@ -37,8 +37,11 @@
 #include "karts/explosion_animation.hpp"
 #include "karts/kart_properties.hpp"
 #include "modes/world.hpp"
+#include "network/network_config.hpp"
 #include "network/network_string.hpp"
 #include "network/rewind_manager.hpp"
+#include "race/race_manager.hpp"
+#include "replay/replay_recorder.hpp"
 #include "physics/triangle_mesh.hpp"
 #include "tracks/track.hpp"
 #include "utils/constants.hpp"
@@ -306,6 +309,15 @@ void Attachment::hitBanana(ItemState *item_state)
     case ATTACH_BOMB:
         {
         add_a_new_item = false;
+        if (!RewindManager::get()->isRewinding() &&
+            RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+            (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+            !m_kart->isGhostKart())
+        {
+            ReplayRecorder::get()->recordWorldFx(
+                ReplayBase::FxReplayEvent::FX_BOMB_EXPLOSION,
+                m_kart->getXYZ());
+        }
         if (!GUIEngine::isNoGraphics() && !RewindManager::get()->isRewinding())
         {
             HitEffect* he = new Explosion(m_kart->getXYZ(), "explosion",
@@ -523,6 +535,15 @@ void Attachment::update(int ticks)
         m_initial_speed = 0;
         if (m_ticks_left <= 0)
         {
+            if (!RewindManager::get()->isRewinding() &&
+                RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+                (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+                !m_kart->isGhostKart())
+            {
+                ReplayRecorder::get()->recordWorldFx(
+                    ReplayBase::FxReplayEvent::FX_BOMB_EXPLOSION,
+                    m_kart->getXYZ());
+            }
             if (!GUIEngine::isNoGraphics() && !RewindManager::get()->isRewinding())
             {
                 HitEffect* he = new Explosion(m_kart->getXYZ(), "explosion",
@@ -547,6 +568,19 @@ void Attachment::update(int ticks)
         m_initial_speed = 0;
         if (m_ticks_left <= 0)
         {
+            if (!RewindManager::get()->isRewinding() &&
+                RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+                (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+                !m_kart->isGhostKart())
+            {
+                ReplayRecorder::get()->recordWorldFx(
+                    ReplayBase::FxReplayEvent::FX_SHIELD_POP,
+                    m_kart->getXYZ());
+                ReplayRecorder::get()->recordKartState(
+                    (int)m_kart->getWorldKartId(),
+                    ReplayBase::FxReplayEvent::KSE_SHIELD_POP,
+                    0.0f);
+            }
             if (!RewindManager::get()->isRewinding())
             {
                 if (m_bubble_explode_sound) m_bubble_explode_sound->deleteSFX();

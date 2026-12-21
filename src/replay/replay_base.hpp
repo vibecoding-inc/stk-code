@@ -104,7 +104,10 @@ public:
     static constexpr unsigned int REPLAY_EXT_VERSION = 1;
 
     /** Safety cap on recorded item events per replay. */
-    static constexpr unsigned int MAX_REPLAY_ITEM_EVENTS = 8192;
+    static constexpr unsigned int MAX_REPLAY_ITEM_EVENTS       = 8192;
+    static constexpr unsigned int MAX_REPLAY_FX_EVENTS         = 4096;
+    static constexpr unsigned int MAX_REPLAY_PROJECTILES       = 1024;
+    static constexpr unsigned int MAX_REPLAY_PROJECTILE_FRAMES = 32768;
 
     // ------------------------------------------------------------------------
     /** Records an ItemManager world mutation (collect, drop bubblegum, switch). */
@@ -132,24 +135,96 @@ public:
     };   // ItemReplayEvent
 
     // ------------------------------------------------------------------------
+    /** Records a discrete world FX event ('E') or kart transient state ('K'). */
+    struct FxReplayEvent
+    {
+        enum Kind : uint8_t
+        {
+            FXK_WORLD_FX   = 0,
+            FXK_KART_STATE = 1
+        };
+
+        enum WorldFxCode : int
+        {
+            FX_EXPLOSION      = 0,
+            FX_CAKE_EXPLOSION = 1,
+            FX_BOMB_EXPLOSION = 2,
+            FX_SHIELD_POP     = 3
+        };
+
+        enum KartStateCode : int
+        {
+            KSE_SQUASH              = 0,
+            KSE_BUBBLEGUM_GOO       = 1,
+            KSE_RESCUE              = 2,
+            KSE_CANNON              = 3,
+            KSE_SHIELD_POP          = 4,
+            KSE_BUBBLEGUM_GOO_NOLOK = 5
+        };
+
+        Kind  m_kind       = FXK_WORLD_FX;
+        float m_time       = 0.0f;
+        int   m_code       = 0;
+        int   m_kart_index = -1;
+        float m_param      = 0.0f;
+        Vec3  m_xyz        = Vec3(0.0f, 0.0f, 0.0f);
+    };   // FxReplayEvent
+
+    // ------------------------------------------------------------------------
+    /** A single sampled transform keyframe of a Flyable projectile. */
+    struct ProjectileReplayFrame
+    {
+        float        m_time = 0.0f;
+        Vec3         m_xyz  = Vec3(0.0f, 0.0f, 0.0f);
+        btQuaternion m_rot  = btQuaternion(0.0f, 0.0f, 0.0f, 1.0f);
+    };   // ProjectileReplayFrame
+
+    // ------------------------------------------------------------------------
+    /** Keyframed visual-only track for a fired projectile (cake, bowling,
+     *  plunger, rubber ball). */
+    struct ProjectileReplayTrack
+    {
+        enum EndReason : int
+        {
+            END_EXPIRED   = 0,
+            END_HIT_KART  = 1,
+            END_HIT_TRACK = 2
+        };
+
+        uint32_t m_proj_id      = 0;
+        int      m_powerup_code = 0;
+        int      m_owner_kart   = -1;
+        float    m_spawn_time   = 0.0f;
+        float    m_end_time     = 0.0f;
+        int      m_end_reason   = END_EXPIRED;
+        bool     m_ended        = false;
+        std::vector<ProjectileReplayFrame> m_frames;
+    };   // ProjectileReplayTrack
+
+    // ------------------------------------------------------------------------
     /** Container for trailing v4 world-event sections shared by ReplayRecorder
      *  and ReplayPlay (also consumed by HighlightDirector). */
     struct WorldReplayEvents
     {
-        bool                         m_has_item_seed = false;
-        uint32_t                     m_item_seed     = 0;
-        std::vector<ItemReplayEvent> m_item_events;
+        bool                               m_has_item_seed = false;
+        uint32_t                           m_item_seed     = 0;
+        std::vector<ItemReplayEvent>       m_item_events;
+        std::vector<FxReplayEvent>         m_fx_events;
+        std::vector<ProjectileReplayTrack> m_projectiles;
 
         void clear()
         {
             m_has_item_seed = false;
             m_item_seed     = 0;
             m_item_events.clear();
+            m_fx_events.clear();
+            m_projectiles.clear();
         }
 
         bool empty() const
         {
-            return !m_has_item_seed && m_item_events.empty();
+            return !m_has_item_seed && m_item_events.empty() &&
+                   m_fx_events.empty() && m_projectiles.empty();
         }
     };   // WorldReplayEvents
 

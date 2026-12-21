@@ -24,6 +24,7 @@
 
 #include "network/kart_data.hpp"
 
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>

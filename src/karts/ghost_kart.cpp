@@ -16,6 +16,7 @@
 //  along with this program; if not, write to the Free Software
 //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
+#include "guiengine/engine.hpp"
 #include "items/attachment.hpp"
 #include "items/powerup.hpp"
 #include "karts/ghost_kart.hpp"
@@ -43,11 +44,48 @@ GhostKart::GhostKart(const std::string& ident, unsigned int world_kart_id,
 {
     m_graphical_y_offset = 0;
     m_finish_computed = false;
+    m_replay_squashed = false;
+    m_replay_bubblegum = false;
+    m_replay_bubblegum_nolok = false;
+    m_replay_rescued = false;
+    m_replay_in_cannon = false;
 }   // GhostKart
+
+// ----------------------------------------------------------------------------
+void GhostKart::setReplaySquashed(bool squashed)
+{
+    if (m_replay_squashed == squashed)
+        return;
+    m_replay_squashed = squashed;
+#ifndef SERVER_ONLY
+    if (GUIEngine::isNoGraphics() || !m_node)
+        return;
+    m_node->setScale(squashed ? core::vector3df(1.0f, 0.5f, 1.0f)
+                              : core::vector3df(1.0f, 1.0f, 1.0f));
+#endif
+}   // setReplaySquashed
+
+// ----------------------------------------------------------------------------
+void GhostKart::setReplayBubblegum(bool active, bool nolok)
+{
+    m_replay_bubblegum       = active;
+    m_replay_bubblegum_nolok = active && nolok;
+}   // setReplayBubblegum
+
+// ----------------------------------------------------------------------------
+void GhostKart::resetReplayStates()
+{
+    setReplaySquashed(false);
+    m_replay_bubblegum       = false;
+    m_replay_bubblegum_nolok = false;
+    m_replay_rescued         = false;
+    m_replay_in_cannon       = false;
+}   // resetReplayStates
 
 // ----------------------------------------------------------------------------
 void GhostKart::reset()
 {
+    resetReplayStates();
     m_node->setVisible(true);
     Kart::reset();
     // This will set the correct start position

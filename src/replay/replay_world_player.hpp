@@ -22,24 +22,51 @@
 #include "replay/replay_base.hpp"
 
 #include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+
+namespace irr
+{
+    namespace scene { class ISceneNode; }
+}
 
 /**
  * Applies recorded WorldReplayEvents (item pickups, dropped bubblegums,
- * item switches) to the live Track/ItemManager during watch-only replay
- * playback and HighlightDirector time-scrubbing.
+ * item switches, explosions/FX, transient kart states, and keyframed
+ * projectiles) during watch-only replay playback and HighlightDirector
+ * time-scrubbing.
  */
 class ReplayWorldPlayer
 {
 private:
     size_t m_next_item_event_idx;
+    size_t m_next_fx_event_idx;
     float  m_last_time;
+
+    /** Active visual-only Irrlicht scene nodes for replay projectiles, keyed by proj_id. */
+    std::unordered_map<uint32_t, irr::scene::ISceneNode*> m_proj_nodes;
 
     void applyItemEvent(const ReplayBase::ItemReplayEvent& ev,
                         bool play_sfx);
     void playPickupSFX(int item_code, int kart_index);
 
+    void applyFxEvent(const ReplayBase::FxReplayEvent& ev,
+                      bool play_sfx);
+    void applyKartState(int kart_index, int state_code, bool active);
+    void resetAllKartReplayStates();
+
+    void updateProjectiles(
+        float time,
+        float prev_time,
+        const std::vector<ReplayBase::ProjectileReplayTrack>& tracks,
+        bool trigger_end_fx);
+    void triggerProjectileEndFx(
+        const ReplayBase::ProjectileReplayTrack& track);
+    void clearProjectileNodes();
+
 public:
     ReplayWorldPlayer();
+    ~ReplayWorldPlayer();
 
     void reset();
 
@@ -50,7 +77,8 @@ public:
                 const ReplayBase::WorldReplayEvents& events,
                 bool play_sfx);
 
-    /** Deterministically reconstructs ItemManager state at \p target_time. */
+    /** Deterministically reconstructs ItemManager, kart state, and active
+     *  projectile visuals at \p target_time. */
     void seekToTime(float target_time,
                     const ReplayBase::WorldReplayEvents& events);
 };

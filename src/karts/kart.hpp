@@ -331,6 +331,10 @@ public:
     virtual bool   setSquash        (float time, float slowdown) OVERRIDE;
             void   setSquashGraphics();
     virtual void   unsetSquash      () OVERRIDE;
+            bool   isAffectedByBubblegum() const
+                                               { return m_bubblegum_ticks > 0; }
+            bool   hasCaughtNolokBubblegum() const
+                                        { return m_has_caught_nolok_bubblegum; }
 
     virtual void   crashed          (AbstractKart *k, bool update_attachments) OVERRIDE;
     virtual void   crashed          (const Material *m, const Vec3 &normal) OVERRIDE;
