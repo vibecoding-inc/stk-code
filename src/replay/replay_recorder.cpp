@@ -22,6 +22,7 @@
 #include "config/stk_config.hpp"
 #include "io/file_manager.hpp"
 #include "items/attachment.hpp"
+#include "items/item_manager.hpp"
 #include "items/powerup.hpp"
 #include "items/powerup_manager.hpp"
 #include "guiengine/message_queue.hpp"
@@ -77,6 +78,7 @@ void ReplayRecorder::reset()
     m_physic_info.clear();
     m_bonus_info.clear();
     m_kart_replay_event.clear();
+    m_world_events.clear();
     m_count_transforms.clear();
     m_last_saved_time.clear();
 
@@ -331,6 +333,91 @@ void ReplayRecorder::update(int ticks)
 }   // update
 
 //-----------------------------------------------------------------------------
+void ReplayRecorder::pruneFutureItemEvents(float time)
+{
+    auto& events = m_world_events.m_item_events;
+    while (!events.empty() && events.back().m_time > time)
+        events.pop_back();
+}   // pruneFutureItemEvents
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordItemCollect(int item_id, int world_kart_id,
+                                       ItemState::ItemType type,
+                                       float return_sec)
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    const int code = enumToCode(type);
+    if (code < 0) return;
+
+    const float time = world->getTime();
+    pruneFutureItemEvents(time);
+    if (m_world_events.m_item_events.size() >= MAX_REPLAY_ITEM_EVENTS)
+        return;
+
+    ItemReplayEvent ev;
+    ev.m_type       = ItemReplayEvent::IRE_COLLECT;
+    ev.m_time       = time;
+    ev.m_item_id    = item_id;
+    ev.m_kart_index = world_kart_id;
+    ev.m_item_code  = code;
+    ev.m_duration   = return_sec;
+    m_world_events.m_item_events.push_back(ev);
+}   // recordItemCollect
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordItemDrop(int item_id, int world_kart_id,
+                                    ItemState::ItemType type,
+                                    const Vec3& xyz, const Vec3& normal)
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    const int code = enumToCode(type);
+    if (code < 0) return;
+
+    const float time = world->getTime();
+    pruneFutureItemEvents(time);
+    if (m_world_events.m_item_events.size() >= MAX_REPLAY_ITEM_EVENTS)
+        return;
+
+    ItemReplayEvent ev;
+    ev.m_type       = ItemReplayEvent::IRE_DROP;
+    ev.m_time       = time;
+    ev.m_item_id    = item_id;
+    ev.m_kart_index = world_kart_id;
+    ev.m_item_code  = code;
+    ev.m_xyz        = xyz;
+    ev.m_normal     = normal;
+    m_world_events.m_item_events.push_back(ev);
+}   // recordItemDrop
+
+//-----------------------------------------------------------------------------
+void ReplayRecorder::recordItemSwitch(float duration_sec)
+{
+    if (m_incorrect_replay || m_complete_replay) return;
+    if (RewindManager::get() && RewindManager::get()->isRewinding()) return;
+    World* world = World::getWorld();
+    if (!world) return;
+
+    const float time = world->getTime();
+    pruneFutureItemEvents(time);
+    if (m_world_events.m_item_events.size() >= MAX_REPLAY_ITEM_EVENTS)
+        return;
+
+    ItemReplayEvent ev;
+    ev.m_type     = ItemReplayEvent::IRE_SWITCH;
+    ev.m_time     = time;
+    ev.m_duration = duration_sec;
+    m_world_events.m_item_events.push_back(ev);
+}   // recordItemSwitch
+
+//-----------------------------------------------------------------------------
 /** Compute the replay's UID ; partly based on race data ; partly randomly
  */
 uint64_t ReplayRecorder::computeUID(float min_time)
@@ -515,6 +602,69 @@ bool ReplayRecorder::writeReplayFile(bool full_path, float* out_min_time)
                 );
         }   // for i
     }
+
+    // Write optional v4 trailing extension sections (ignored by legacy v4 readers).
+    const ItemManager* im = Track::getCurrentTrack()->getItemManager();
+    if (im && im->usedRandomArenaItems())
+    {
+        m_world_events.m_has_item_seed = true;
+        m_world_events.m_item_seed     = ItemManager::getRandomSeed();
+    }
+
+    if (!m_world_events.empty())
+    {
+        // Map world kart ids to dense 0-based recorded kart indices.
+        std::vector<int> world_to_recorded(num_karts, -1);
+        int rec_idx = 0;
+        for (unsigned int k = 0; k < num_karts; k++)
+        {
+            if (world->getKart(k)->isGhostKart()) continue;
+            world_to_recorded[k] = rec_idx++;
+        }
+
+        fprintf(fd, "ext_version: %u\n", REPLAY_EXT_VERSION);
+
+        const size_t item_line_count =
+            (m_world_events.m_has_item_seed ? 1 : 0) +
+            m_world_events.m_item_events.size();
+        if (item_line_count > 0)
+        {
+            fprintf(fd, "section: item_events %u\n", (unsigned int)item_line_count);
+            if (m_world_events.m_has_item_seed)
+            {
+                fprintf(fd, "R %u\n", (unsigned int)m_world_events.m_item_seed);
+            }
+            for (const auto& ev : m_world_events.m_item_events)
+            {
+                int mapped_kart = -1;
+                if (ev.m_kart_index >= 0 &&
+                    (unsigned int)ev.m_kart_index < world_to_recorded.size())
+                {
+                    mapped_kart = world_to_recorded[ev.m_kart_index];
+                }
+
+                switch (ev.m_type)
+                {
+                    case ItemReplayEvent::IRE_COLLECT:
+                        fprintf(fd, "C %f %d %d %d %f\n",
+                                ev.m_time, ev.m_item_id, mapped_kart,
+                                ev.m_item_code, ev.m_duration);
+                        break;
+                    case ItemReplayEvent::IRE_DROP:
+                        fprintf(fd, "D %f %d %d %d %f %f %f %f %f %f\n",
+                                ev.m_time, ev.m_item_code, ev.m_item_id,
+                                mapped_kart,
+                                ev.m_xyz.getX(), ev.m_xyz.getY(), ev.m_xyz.getZ(),
+                                ev.m_normal.getX(), ev.m_normal.getY(), ev.m_normal.getZ());
+                        break;
+                    case ItemReplayEvent::IRE_SWITCH:
+                        fprintf(fd, "S %f %f\n", ev.m_time, ev.m_duration);
+                        break;
+                }
+            }
+        }
+    }
+
     fclose(fd);
     return true;
 }   // writeReplayFile
@@ -696,3 +846,33 @@ PowerupManager::PowerupType ReplayRecorder::codeToEnumItem (int code)
 
     return type;
 } // codeToEnumItem
+
+/* Returns an encoding value for a given track ItemState::ItemType */
+int ReplayRecorder::enumToCode (ItemState::ItemType type)
+{
+    int code =
+        (type == ItemState::ITEM_BONUS_BOX)       ? 0 :
+        (type == ItemState::ITEM_BANANA)          ? 1 :
+        (type == ItemState::ITEM_NITRO_BIG)       ? 2 :
+        (type == ItemState::ITEM_NITRO_SMALL)     ? 3 :
+        (type == ItemState::ITEM_BUBBLEGUM)       ? 4 :
+        (type == ItemState::ITEM_BUBBLEGUM_NOLOK) ? 5 :
+        (type == ItemState::ITEM_EASTER_EGG)      ? 6 :
+                                                   -1 ;
+    return code;
+} // enumToCode(ItemState::ItemType)
+
+/* Returns the ItemState::ItemType enum value for a given replay code */
+ItemState::ItemType ReplayRecorder::codeToEnumTrackItem (int code)
+{
+    ItemState::ItemType type =
+        (code == 0) ? ItemState::ITEM_BONUS_BOX       :
+        (code == 1) ? ItemState::ITEM_BANANA          :
+        (code == 2) ? ItemState::ITEM_NITRO_BIG       :
+        (code == 3) ? ItemState::ITEM_NITRO_SMALL     :
+        (code == 4) ? ItemState::ITEM_BUBBLEGUM       :
+        (code == 5) ? ItemState::ITEM_BUBBLEGUM_NOLOK :
+        (code == 6) ? ItemState::ITEM_EASTER_EGG      :
+                      ItemState::ITEM_BONUS_BOX ;
+    return type;
+} // codeToEnumTrackItem

@@ -21,6 +21,7 @@
 #include "config/stk_config.hpp"
 #include "graphics/discord_avatar_manager.hpp"
 #include "io/file_manager.hpp"
+#include "items/item_manager.hpp"
 #include "karts/ghost_kart.hpp"
 #include "karts/controller/ghost_controller.hpp"
 #include "modes/world.hpp"
@@ -63,7 +64,16 @@ void ReplayPlay::reset()
     {
         m_ghost_karts[i]->reset();
     }
+    m_world_player.reset();
 }   // reset
+
+//-----------------------------------------------------------------------------
+void ReplayPlay::updateWorldEvents(float time)
+{
+    if (!RaceManager::get()->isWatchingReplay())
+        return;
+    m_world_player.update(time, m_world_events, /*play_sfx*/ true);
+}   // updateWorldEvents
 
 //-----------------------------------------------------------------------------
 void ReplayPlay::loadAllReplayFile()
@@ -326,34 +336,47 @@ bool ReplayPlay::addReplayFile(const std::string& fn, bool custom_replay, int ca
 void ReplayPlay::load()
 {
     m_ghost_karts.clear();
+    m_world_events.clear();
+    m_world_player.reset();
 
     if (!m_active_replay_files.empty())
     {
-        for (unsigned int idx : m_active_replay_files)
+        for (size_t i = 0; i < m_active_replay_files.size(); i++)
         {
+            unsigned int idx = m_active_replay_files[i];
             if (idx < m_replay_file_list.size())
-                loadFileByIndex(idx);
+                loadFileByIndex(idx, /*load_world_events*/ (i == 0));
         }
-        return;
+    }
+    else
+    {
+        if (m_second_replay_enabled)
+            loadFile(/* second replay */ true);
+
+        // Always load the first replay
+        loadFile(/* second replay */ false);
     }
 
-    if (m_second_replay_enabled)
-        loadFile(/* second replay */ true);
-
-    // Always load the first replay
-    loadFile(/* second replay */ false);
-
+    if (RaceManager::get()->isWatchingReplay() &&
+        m_world_events.m_has_item_seed &&
+        Track::getCurrentTrack() &&
+        Track::getCurrentTrack()->getItemManager())
+    {
+        Track::getCurrentTrack()->getItemManager()->rebuildRandomItemsForArena(
+            m_world_events.m_item_seed,
+            Track::getCurrentTrack()->getStartTransforms());
+    }
 } // load
 
 //-----------------------------------------------------------------------------
 void ReplayPlay::loadFile(bool second_replay)
 {
     unsigned int replay_index = second_replay ? m_second_replay_file : m_current_replay_file;
-    loadFileByIndex(replay_index);
+    loadFileByIndex(replay_index, /*load_world_events*/ !second_replay);
 }   // loadFile
 
 //-----------------------------------------------------------------------------
-void ReplayPlay::loadFileByIndex(unsigned int replay_index)
+void ReplayPlay::loadFileByIndex(unsigned int replay_index, bool load_world_events)
 {
     char s[1024];
     ReplayData &rd = m_replay_file_list.at(replay_index);
@@ -379,21 +402,153 @@ void ReplayPlay::loadFileByIndex(unsigned int replay_index)
     for (unsigned int i = 0; i < lines_to_skip; i++)
         fgets(s, 1023, fd);
 
+    const unsigned int kart_base_offset = (unsigned int)m_ghost_karts.size();
     unsigned int kart_index_in_file = 0;
     // eof actually doesn't trigger here, since it requires first to try
     // reading behind eof, but still it's clearer this way.
     while(!feof(fd))
     {
-        if(fgets(s, 1023, fd)==NULL)  // eof reached
-            break;
         if (kart_index_in_file >= num_kart)
+            break;
+        if(fgets(s, 1023, fd)==NULL)  // eof reached
             break;
         readKartData(fd, s, replay_index, kart_index_in_file);
         kart_index_in_file++;
     }
 
+    if (rd.m_replay_version >= 4 && kart_index_in_file == num_kart)
+    {
+        readTrailingExtensions(fd, load_world_events, kart_base_offset);
+    }
+
     fclose(fd);
 }   // loadFileByIndex
+
+//-----------------------------------------------------------------------------
+void ReplayPlay::readTrailingExtensions(FILE *fd, bool load_world_events,
+                                        unsigned int kart_base_offset)
+{
+    char s[1024];
+    unsigned int ext_ver = 0;
+
+    // Skip any trailing blank lines and look for optional ext_version header.
+    bool found_ext = false;
+    while (fgets(s, 1023, fd) != NULL)
+    {
+        const char* p = s;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+            p++;
+        if (*p == '\0')
+            continue;
+        if (sscanf(p, "ext_version: %u", &ext_ver) == 1)
+            found_ext = true;
+        break;
+    }
+    if (!found_ext)
+        return;
+
+    while (fgets(s, 1023, fd) != NULL)
+    {
+        char section_name[64];
+        unsigned int line_count = 0;
+        if (sscanf(s, "section: %63s %u", section_name, &line_count) != 2)
+            continue;
+
+        if (load_world_events && strcmp(section_name, "item_events") == 0)
+        {
+            for (unsigned int i = 0; i < line_count; i++)
+            {
+                if (fgets(s, 1023, fd) == NULL)
+                    break;
+
+                if (s[0] == 'R')
+                {
+                    unsigned int seed = 0;
+                    if (sscanf(s, "R %u", &seed) == 1)
+                    {
+                        m_world_events.m_has_item_seed = true;
+                        m_world_events.m_item_seed     = (uint32_t)seed;
+                    }
+                }
+                else if (s[0] == 'C')
+                {
+                    float time = 0.0f, return_sec = 0.0f;
+                    int item_id = -1, kart_idx = -1, item_code = 0;
+                    if (sscanf(s, "C %f %d %d %d %f",
+                               &time, &item_id, &kart_idx,
+                               &item_code, &return_sec) == 5)
+                    {
+                        if (m_world_events.m_item_events.size() < MAX_REPLAY_ITEM_EVENTS)
+                        {
+                            ItemReplayEvent ev;
+                            ev.m_type       = ItemReplayEvent::IRE_COLLECT;
+                            ev.m_time       = time;
+                            ev.m_item_id    = item_id;
+                            ev.m_kart_index = (kart_idx >= 0)
+                                ? kart_idx + (int)kart_base_offset : -1;
+                            ev.m_item_code  = item_code;
+                            ev.m_duration   = return_sec;
+                            m_world_events.m_item_events.push_back(ev);
+                        }
+                    }
+                }
+                else if (s[0] == 'D')
+                {
+                    float time = 0.0f;
+                    int item_code = 0, item_id = -1, kart_idx = -1;
+                    float x = 0.0f, y = 0.0f, z = 0.0f;
+                    float nx = 0.0f, ny = 1.0f, nz = 0.0f;
+                    if (sscanf(s, "D %f %d %d %d %f %f %f %f %f %f",
+                               &time, &item_code, &item_id, &kart_idx,
+                               &x, &y, &z, &nx, &ny, &nz) == 10)
+                    {
+                        if (m_world_events.m_item_events.size() < MAX_REPLAY_ITEM_EVENTS)
+                        {
+                            ItemReplayEvent ev;
+                            ev.m_type       = ItemReplayEvent::IRE_DROP;
+                            ev.m_time       = time;
+                            ev.m_item_code  = item_code;
+                            ev.m_item_id    = item_id;
+                            ev.m_kart_index = (kart_idx >= 0)
+                                ? kart_idx + (int)kart_base_offset : -1;
+                            ev.m_xyz        = Vec3(x, y, z);
+                            ev.m_normal     = Vec3(nx, ny, nz);
+                            m_world_events.m_item_events.push_back(ev);
+                        }
+                    }
+                }
+                else if (s[0] == 'S')
+                {
+                    float time = 0.0f, duration_sec = 0.0f;
+                    if (sscanf(s, "S %f %f", &time, &duration_sec) == 2)
+                    {
+                        if (m_world_events.m_item_events.size() < MAX_REPLAY_ITEM_EVENTS)
+                        {
+                            ItemReplayEvent ev;
+                            ev.m_type     = ItemReplayEvent::IRE_SWITCH;
+                            ev.m_time     = time;
+                            ev.m_duration = duration_sec;
+                            m_world_events.m_item_events.push_back(ev);
+                        }
+                    }
+                }
+                else
+                {
+                    Log::warn("Replay", "Ignoring unknown item_events record: %s", s);
+                }
+            }
+        }
+        else
+        {
+            // Skip unknown or unused section cleanly by exact line count.
+            for (unsigned int i = 0; i < line_count; i++)
+            {
+                if (fgets(s, 1023, fd) == NULL)
+                    break;
+            }
+        }
+    }
+}   // readTrailingExtensions
 
 //-----------------------------------------------------------------------------
 /** Reads all data from a replay file for a specific kart.

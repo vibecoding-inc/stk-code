@@ -127,6 +127,9 @@ protected:
      *  value is <0, it indicates that the items are not switched atm. */
     int m_switch_ticks;
 
+    /** True if randomItemsForArena() populated the initial items. */
+    bool m_used_random_arena_items;
+
     void deleteItem(ItemState *item);
     void switchItemsInternal(std::vector < ItemState*> &all_items);
     void setSwitchItems(const std::vector<int> &switch_items);
@@ -148,7 +151,19 @@ public:
     void           reset           ();
     virtual void   collectedItem   (ItemState *item, AbstractKart *kart);
     virtual void   switchItems     ();
-    bool           randomItemsForArena(const AlignedArray<btTransform>& pos);
+    bool           randomItemsForArena(const AlignedArray<btTransform>& pos,
+                                       bool force = false);
+    bool           usedRandomArenaItems() const { return m_used_random_arena_items; }
+    void           rebuildRandomItemsForArena(uint32_t seed,
+                                              const AlignedArray<btTransform>& pos);
+
+    // Visual-only replay playback mutators (never trigger kart physics/powerups).
+    void           applyReplayCollect(int item_id, float return_sec,
+                                      bool sync_was_available);
+    void           applyReplayDrop   (int item_id, ItemState::ItemType type,
+                                      const Vec3& xyz, const Vec3& normal,
+                                      const AbstractKart* owner = NULL);
+    void           applyReplaySwitch (int switch_ticks);
 
     // ------------------------------------------------------------------------
     /** Returns true if the items are switched atm. */

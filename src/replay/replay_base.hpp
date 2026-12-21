@@ -21,7 +21,9 @@
 
 #include "LinearMath/btTransform.h"
 #include "utils/no_copy.hpp"
+#include "utils/vec3.hpp"
 
+#include <cstdint>
 #include <stdio.h>
 #include <string>
 #include <vector>
@@ -96,6 +98,60 @@ public:
         /** True if the kart recorded is jumping. */
         bool        m_jumping;
     };   // KartReplayEvent
+
+    // ------------------------------------------------------------------------
+    /** Version of the trailing v4 extension container written after kart data. */
+    static constexpr unsigned int REPLAY_EXT_VERSION = 1;
+
+    /** Safety cap on recorded item events per replay. */
+    static constexpr unsigned int MAX_REPLAY_ITEM_EVENTS = 8192;
+
+    // ------------------------------------------------------------------------
+    /** Records an ItemManager world mutation (collect, drop bubblegum, switch). */
+    struct ItemReplayEvent
+    {
+        enum Type : uint8_t
+        {
+            IRE_COLLECT = 0,
+            IRE_DROP    = 1,
+            IRE_SWITCH  = 2
+        };
+
+        Type  m_type       = IRE_COLLECT;
+        float m_time       = 0.0f;
+        int   m_item_id    = -1;
+        /** World kart id during recording; dense recorded kart index on disk / playback (-1 if none). */
+        int   m_kart_index = -1;
+        /** Stable item type code (see ReplayRecorder::enumToCode(ItemState::ItemType)). */
+        int   m_item_code  = 0;
+        /** return_sec for IRE_COLLECT (<0 = deleted, 0 = kept, >0 = respawn delay),
+         *  or duration_sec for IRE_SWITCH (>0 = switched for duration, <=0 = switched back). */
+        float m_duration   = 0.0f;
+        Vec3  m_xyz        = Vec3(0.0f, 0.0f, 0.0f);
+        Vec3  m_normal     = Vec3(0.0f, 1.0f, 0.0f);
+    };   // ItemReplayEvent
+
+    // ------------------------------------------------------------------------
+    /** Container for trailing v4 world-event sections shared by ReplayRecorder
+     *  and ReplayPlay (also consumed by HighlightDirector). */
+    struct WorldReplayEvents
+    {
+        bool                         m_has_item_seed = false;
+        uint32_t                     m_item_seed     = 0;
+        std::vector<ItemReplayEvent> m_item_events;
+
+        void clear()
+        {
+            m_has_item_seed = false;
+            m_item_seed     = 0;
+            m_item_events.clear();
+        }
+
+        bool empty() const
+        {
+            return !m_has_item_seed && m_item_events.empty();
+        }
+    };   // WorldReplayEvents
 
 protected:
 

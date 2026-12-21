@@ -20,6 +20,7 @@
 #define HEADER_HIGHLIGHT_DIRECTOR_HPP
 
 #include "replay/replay_base.hpp"
+#include "replay/replay_world_player.hpp"
 #include "utils/no_copy.hpp"
 #include "utils/vec3.hpp"
 
@@ -93,6 +94,7 @@ private:
     float                      m_fade_timer;
     float                      m_fade_alpha;
     float                      m_clip_elapsed;
+    ReplayWorldPlayer          m_world_player;
 
     // Unified view over either ReplayRecorder (driven run) or GhostKart (Watch Best)
     struct TimelineView

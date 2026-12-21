@@ -31,7 +31,10 @@
 #include "modes/profile_world.hpp"
 #include "network/network_config.hpp"
 #include "network/race_event_manager.hpp"
+#include "network/rewind_manager.hpp"
 #include "physics/triangle_mesh.hpp"
+#include "race/race_manager.hpp"
+#include "replay/replay_recorder.hpp"
 #include "tracks/arena_graph.hpp"
 #include "tracks/arena_node.hpp"
 #include "tracks/track.hpp"
@@ -171,6 +174,7 @@ void ItemManager::removeTextures()
 ItemManager::ItemManager()
 {
     m_switch_ticks = -1;
+    m_used_random_arena_items = false;
     // The actual loading is done in loadDefaultItems
 
     // Prepare the switch to array, which stores which item should be
@@ -331,6 +335,19 @@ Item* ItemManager::dropNewItem(ItemState::ItemType type,
         ItemState::ItemType new_type = m_switch_to[item->getType()];
         item->switchTo(new_type);
     }
+    if (!server_xyz &&
+        RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+        (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+        (!RewindManager::get() || !RewindManager::get()->isRewinding()) &&
+        (!kart || !kart->isGhostKart()))
+    {
+        ReplayRecorder::get()->recordItemDrop(
+            (int)item->getItemId(),
+            kart ? (int)kart->getWorldKartId() : -1,
+            item->getGrahpicalType(),
+            item->getXYZ(),
+            item->getNormal());
+    }
     return item;
 }   // dropNewItem
 
@@ -375,10 +392,28 @@ Item* ItemManager::placeItem(ItemState::ItemType type, const Vec3& xyz,
 void ItemManager::collectedItem(ItemState *item, AbstractKart *kart)
 {
     assert(item);
+    const ItemState::ItemType collected_type = item->getGrahpicalType();
     item->collected(kart);
     // Inform the world - used for Easter egg hunt
     World::getWorld()->collectedItem(kart, item);
     kart->collectedItem(item);
+
+    if (RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+        (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+        (!RewindManager::get() || !RewindManager::get()->isRewinding()) &&
+        (!kart || !kart->isGhostKart()))
+    {
+        float return_sec = 0.0f;
+        if (item->isUsedUp())
+            return_sec = -1.0f;
+        else if (item->getTicksTillReturn() > 0)
+            return_sec = stk_config->ticks2Time(item->getTicksTillReturn());
+        ReplayRecorder::get()->recordItemCollect(
+            (int)item->getItemId(),
+            kart ? (int)kart->getWorldKartId() : -1,
+            collected_type,
+            return_sec);
+    }
 }   // collectedItem
 
 //-----------------------------------------------------------------------------
@@ -456,7 +491,9 @@ void ItemManager::reset()
             i++;
             continue;
         }
-        if((*i)->canBeUsedUp() || (*i)->getType()==ItemState::ITEM_BUBBLEGUM)
+        if((*i)->canBeUsedUp() ||
+           (*i)->getType()==ItemState::ITEM_BUBBLEGUM ||
+           (*i)->getType()==ItemState::ITEM_BUBBLEGUM_NOLOK)
         {
             deleteItem( *i );
             i++;
@@ -560,6 +597,15 @@ void ItemManager::deleteItemInQuad(ItemState* item)
 void ItemManager::switchItems()
 {
     switchItemsInternal(m_all_items);
+    if (RaceManager::get()->isRecordingRace() && ReplayRecorder::get() &&
+        (!NetworkConfig::get()->isNetworking() || NetworkConfig::get()->isServer()) &&
+        (!RewindManager::get() || !RewindManager::get()->isRewinding()))
+    {
+        float duration_sec = (m_switch_ticks >= 0)
+            ? stk_config->ticks2Time(m_switch_ticks)
+            : 0.0f;
+        ReplayRecorder::get()->recordItemSwitch(duration_sec);
+    }
 }  // switchItems
 
 //-----------------------------------------------------------------------------
@@ -591,9 +637,10 @@ void ItemManager::switchItemsInternal(std::vector<ItemState*> &all_items)
 }   // switchItems
 
 //-----------------------------------------------------------------------------
-bool ItemManager::randomItemsForArena(const AlignedArray<btTransform>& pos)
+bool ItemManager::randomItemsForArena(const AlignedArray<btTransform>& pos,
+                                      bool force)
 {
-    if (!UserConfigParams::m_random_arena_item) return false;
+    if (!force && !UserConfigParams::m_random_arena_item) return false;
     if (!ArenaGraph::get()) return false;
 
     const ArenaGraph* ag = ArenaGraph::get();
@@ -709,5 +756,112 @@ bool ItemManager::randomItemsForArena(const AlignedArray<btTransform>& pos)
         }
     }
 
+    m_used_random_arena_items = true;
     return true;
 }   // randomItemsForArena
+
+//-----------------------------------------------------------------------------
+void ItemManager::rebuildRandomItemsForArena(uint32_t seed,
+                                             const AlignedArray<btTransform>& pos)
+{
+    if (!ArenaGraph::get())
+        return;
+
+    for (AllItemTypes::iterator i = m_all_items.begin();
+         i != m_all_items.end(); ++i)
+    {
+        if (*i)
+            deleteItem(*i);
+    }
+    m_all_items.clear();
+    m_switch_ticks = -1;
+
+    updateRandomSeed(seed);
+    randomItemsForArena(pos, /*force*/ true);
+}   // rebuildRandomItemsForArena
+
+//-----------------------------------------------------------------------------
+void ItemManager::applyReplayCollect(int item_id, float return_sec,
+                                     bool sync_was_available)
+{
+    if (item_id < 0 || (size_t)item_id >= m_all_items.size())
+        return;
+    ItemState* is = m_all_items[item_id];
+    if (!is)
+        return;
+
+    if (return_sec < 0.0f)
+    {
+        deleteItem(is);
+    }
+    else if (return_sec > 0.0f)
+    {
+        int ticks = std::max(1, stk_config->time2Ticks(return_sec));
+        if (Item* item = dynamic_cast<Item*>(is))
+            item->setCollectedForReplay(ticks, sync_was_available);
+        else
+            is->setTicksTillReturn(ticks);
+    }
+}   // applyReplayCollect
+
+//-----------------------------------------------------------------------------
+void ItemManager::applyReplayDrop(int item_id, ItemState::ItemType type,
+                                  const Vec3& xyz, const Vec3& normal,
+                                  const AbstractKart* owner)
+{
+    if (item_id < 0 || item_id >= 4096)
+        return;
+
+    if ((size_t)item_id < m_all_items.size() && m_all_items[item_id] != NULL)
+        deleteItem(m_all_items[item_id]);
+    if ((size_t)item_id >= m_all_items.size())
+        m_all_items.resize((size_t)item_id + 1, NULL);
+
+    ItemState::ItemType mesh_type = type;
+    if (mesh_type < ItemState::ITEM_FIRST || mesh_type > ItemState::ITEM_LAST)
+        mesh_type = ItemState::ITEM_BUBBLEGUM;
+    ItemState::ItemType base_type =
+        (mesh_type == ItemState::ITEM_BUBBLEGUM_NOLOK)
+            ? ItemState::ITEM_BUBBLEGUM
+            : mesh_type;
+    if (mesh_type == ItemState::ITEM_BUBBLEGUM &&
+        owner && owner->getIdent() == "nolok")
+    {
+        mesh_type = ItemState::ITEM_BUBBLEGUM_NOLOK;
+    }
+
+    Item* item = new Item(base_type, xyz, normal,
+                          m_item_mesh[mesh_type],
+                          m_item_lowres_mesh[mesh_type],
+                          m_icon[mesh_type],
+                          owner);
+    if (mesh_type == ItemState::ITEM_BUBBLEGUM_NOLOK && !owner)
+        item->setType(ItemState::ITEM_BUBBLEGUM_NOLOK);
+
+    m_all_items[item_id] = item;
+    item->setItemId((unsigned int)item_id);
+    insertItemInQuad(item);
+    if (m_switch_ticks >= 0)
+    {
+        ItemState::ItemType new_type = m_switch_to[item->getType()];
+        if (new_type != item->getType())
+            item->switchTo(new_type);
+    }
+}   // applyReplayDrop
+
+//-----------------------------------------------------------------------------
+void ItemManager::applyReplaySwitch(int switch_ticks)
+{
+    if (switch_ticks > 0)
+    {
+        if (m_switch_ticks < 0)
+            switchItemsInternal(m_all_items);
+        m_switch_ticks = switch_ticks;
+    }
+    else
+    {
+        if (m_switch_ticks >= 0)
+            switchItemsInternal(m_all_items);
+        m_switch_ticks = -1;
+    }
+}   // applyReplaySwitch

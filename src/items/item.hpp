@@ -382,6 +382,18 @@ public:
         ItemState::collected(kart);
     }   // isCollected
     //-------------------------------------------------------------------------
+    /** Visual-only collection state update for replay playback / seeking. */
+    void setCollectedForReplay(int ticks_till_return,
+                               bool sync_was_available = false)
+    {
+        setTicksTillReturn(ticks_till_return);
+        if (sync_was_available)
+        {
+            m_was_available_previously = isAvailable();
+            m_animation_start_ticks    = -9999;
+        }
+    }   // setCollectedForReplay
+    //-------------------------------------------------------------------------
     /** Switch backs to the original item. Returns true if the item was not
      *  actually switched (e.g. trigger, or bubblegum dropped during switch
      *  time). The return value is not actually used, but necessary in order
@@ -412,7 +424,11 @@ public:
         return lc.length2() < m_distance_2;
     }   // hitKart
     // ------------------------------------------------------------------------
-    bool rotating() const               { return getType() != ITEM_BUBBLEGUM; }
+    bool rotating() const
+    {
+        return getType() != ITEM_BUBBLEGUM &&
+               getType() != ITEM_BUBBLEGUM_NOLOK;
+    }
 
 public:
     // ------------------------------------------------------------------------

@@ -20,6 +20,7 @@
 #define HEADER_REPLAY_RECORDER_HPP
 
 #include "items/attachment.hpp"
+#include "items/item.hpp"
 #include "items/powerup_manager.hpp"
 #include "karts/controller/kart_control.hpp"
 #include "replay/replay_base.hpp"
@@ -45,6 +46,11 @@ private:
 
     /** A separate vector of Replay Events for all other events. */
     std::vector< std::vector<KartReplayEvent> > m_kart_replay_event;
+
+    /** Trailing v4 world events (items, dropped bubblegums, switches). */
+    WorldReplayEvents m_world_events;
+
+    void pruneFutureItemEvents(float time);
 
     /** Time at which a transform was saved for the last time. */
     std::vector<float> m_last_saved_time;
@@ -119,14 +125,25 @@ public:
                                                { return m_bonus_info[kart_index]; }
     const std::vector<KartReplayEvent>& getKartReplayEvents(unsigned int kart_index) const
                                         { return m_kart_replay_event[kart_index]; }
+    const WorldReplayEvents& getWorldEvents() const
+                                        { return m_world_events; }
+
+    void recordItemCollect(int item_id, int world_kart_id,
+                           ItemState::ItemType type, float return_sec);
+    void recordItemDrop(int item_id, int world_kart_id,
+                        ItemState::ItemType type,
+                        const Vec3& xyz, const Vec3& normal);
+    void recordItemSwitch(float duration_sec);
 
     /** Functions to encode and decode attahcments and item types,
         so that the stored value is independent from internal
         representation and resilient to such changes. */
     static int enumToCode (Attachment::AttachmentType type);
     static int enumToCode (PowerupManager::PowerupType type);
+    static int enumToCode (ItemState::ItemType type);
     static Attachment::AttachmentType codeToEnumAttach (int code);
     static PowerupManager::PowerupType codeToEnumItem (int code);
+    static ItemState::ItemType codeToEnumTrackItem (int code);
 
     // ------------------------------------------------------------------------
     /** Creates a new instance of the replay object. */

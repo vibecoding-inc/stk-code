@@ -448,9 +448,11 @@ void Item::updateGraphics(float dt)
     }
 
     float time_till_return = stk_config->ticks2Time(getTicksTillReturn());
+    const bool is_unswitched_bubblegum =
+        (getType() == ITEM_BUBBLEGUM || getType() == ITEM_BUBBLEGUM_NOLOK) &&
+        getOriginalType() == ITEM_NONE && !isUsedUp();
     bool is_visible = isAvailable() || time_till_return <= 1.0f ||
-                      (getType() == ITEM_BUBBLEGUM &&
-                       getOriginalType() == ITEM_NONE && !isUsedUp());
+                      is_unswitched_bubblegum;
 
     m_node->setVisible(is_visible);
     m_node->setPosition(getXYZ().toIrrVector());
@@ -467,8 +469,7 @@ void Item::updateGraphics(float dt)
 
     if (is_visible)
     {
-        if (!isAvailable() && !(getType() == ITEM_BUBBLEGUM &&
-                getOriginalType() == ITEM_NONE && !isUsedUp()))
+        if (!isAvailable() && !is_unswitched_bubblegum)
         {
             // Keep it visible so particles work, but hide the model
             m_node->setScale(core::vector3df(0.0f, 1.0f, 0.0f));

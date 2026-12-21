@@ -1315,6 +1315,8 @@ void World::update(int ticks)
     }
     PROFILER_POP_CPU_MARKER();
     if(RaceManager::get()->isRecordingRace()) ReplayRecorder::get()->update(ticks);
+    if(RaceManager::get()->isWatchingReplay() && ReplayPlay::get())
+        ReplayPlay::get()->updateWorldEvents(getTime());
 
     if (HighlightDirector::get()->isActive() &&
         !HighlightDirector::get()->isPlaybackEngaged())

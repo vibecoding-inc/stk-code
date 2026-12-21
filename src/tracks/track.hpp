@@ -572,6 +572,11 @@ public:
         return m_start_transforms[index];
     }
     // ------------------------------------------------------------------------
+    const AlignedArray<btTransform>& getStartTransforms() const
+    {
+        return m_start_transforms;
+    }
+    // ------------------------------------------------------------------------
     /** Shuffles the start transformations
     */
     void shuffleStartTransforms()

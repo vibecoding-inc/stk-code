@@ -28,6 +28,7 @@
 #include "modes/world.hpp"
 #include "physics/triangle_mesh.hpp"
 #include "race/race_manager.hpp"
+#include "replay/replay_play.hpp"
 #include "replay/replay_recorder.hpp"
 #include "tracks/track.hpp"
 #include "tracks/track_object_manager.hpp"
@@ -177,6 +178,7 @@ void HighlightDirector::reset()
     m_fade_timer        = 0.0f;
     m_fade_alpha        = 0.0f;
     m_clip_elapsed      = 0.0f;
+    m_world_player.reset();
 }   // reset
 
 // ----------------------------------------------------------------------------
@@ -1293,6 +1295,17 @@ void HighlightDirector::beginClipPlayback(unsigned int clip_idx)
         }
     }
 
+    const ReplayBase::WorldReplayEvents* world_events = NULL;
+    if (m_subject_is_ghost && ReplayPlay::get())
+        world_events = &ReplayPlay::get()->getWorldEvents();
+    else if (!m_subject_is_ghost && ReplayRecorder::get())
+        world_events = &ReplayRecorder::get()->getWorldEvents();
+
+    if (world_events && !world_events->empty())
+    {
+        m_world_player.seekToTime(m_highlight_time, *world_events);
+    }
+
     TimelineView subject;
     if (buildSubjectTimeline(subject))
     {
@@ -1338,6 +1351,16 @@ void HighlightDirector::applyFrameAtTime(const TimelineView& subject,
                 }
             }
         }
+    }
+
+    const ReplayBase::WorldReplayEvents* world_events = NULL;
+    if (m_subject_is_ghost && ReplayPlay::get())
+        world_events = &ReplayPlay::get()->getWorldEvents();
+    else if (!m_subject_is_ghost && ReplayRecorder::get())
+        world_events = &ReplayRecorder::get()->getWorldEvents();
+    if (world_events && !world_events->empty())
+    {
+        m_world_player.update(t, *world_events, /*play_sfx*/ false);
     }
 }   // applyFrameAtTime
 

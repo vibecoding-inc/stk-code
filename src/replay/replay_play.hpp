@@ -20,6 +20,7 @@
 #define HEADER_REPLAY__PLAY_HPP
 
 #include "replay/replay_base.hpp"
+#include "replay/replay_world_player.hpp"
 #include "tracks/track.hpp"
 
 #include "irrString.h"
@@ -127,16 +128,26 @@ private:
     /** All ghost karts. */
     std::vector<std::shared_ptr<GhostKart> > m_ghost_karts;
 
+    /** Trailing v4 world events parsed from the primary replay file. */
+    WorldReplayEvents        m_world_events;
+
+    /** Applies m_world_events during watch-only replay playback. */
+    ReplayWorldPlayer        m_world_player;
+
           ReplayPlay();
          ~ReplayPlay();
     void  readKartData(FILE *fd, char *next_line, unsigned int replay_index,
                        unsigned int kart_index_in_file);
-    void  loadFileByIndex(unsigned int replay_index);
+    void  readTrailingExtensions(FILE *fd, bool load_world_events,
+                                 unsigned int kart_base_offset);
+    void  loadFileByIndex(unsigned int replay_index, bool load_world_events);
 public:
     void  reset();
     void  load();
     void  loadFile(bool second_replay);
     void  loadAllReplayFile();
+    void  updateWorldEvents(float time);
+    const WorldReplayEvents& getWorldEvents() const { return m_world_events; }
     void  clearReplayFileList()
     {
         m_replay_file_list.clear();
