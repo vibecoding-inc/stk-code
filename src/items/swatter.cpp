@@ -30,6 +30,7 @@
 #include "audio/sfx_base.hpp"
 #include "audio/sfx_manager.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "graphics/explosion.hpp"
 #include "graphics/irr_driver.hpp"
 #include "io/file_manager.hpp"
@@ -420,6 +421,11 @@ void Swatter::squashThingsAround()
         // Handle achievement if the swatter is used by the current player
         if (m_kart->getController()->canGetAchievements())
         {
+            if (m_kart->getWorldKartId() != m_closest_kart->getWorldKartId())
+            {
+                WasmAchievementsBridge::get()->recordOpponentHit(
+                    m_closest_kart->getWorldKartId());
+            }
             PlayerManager::addKartHit(m_closest_kart->getWorldKartId());
             PlayerManager::increaseAchievement(AchievementsStatus::SWATTER_HIT, 1);
             PlayerManager::increaseAchievement(AchievementsStatus::ALL_HITS, 1);

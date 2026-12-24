@@ -23,6 +23,8 @@
 #include "items/attachment.hpp"
 #include "karts/abstract_kart.hpp"
 #include "karts/kart_properties.hpp"
+#include "karts/controller/controller.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "modes/follow_the_leader.hpp"
 #include "modes/three_strikes_battle.hpp"
 #include "network/network_string.hpp"
@@ -74,6 +76,12 @@ RescueAnimation::RescueAnimation(AbstractKart* kart, bool is_auto_rescue)
 
     init(rescue_transform, velocity);
     m_kart->getAttachment()->clear();
+
+    if (m_kart && m_kart->getController() &&
+        m_kart->getController()->canGetAchievements())
+    {
+        WasmAchievementsBridge::get()->recordRescue();
+    }
 
     // Add a hit unless it was auto-rescue
     if (RaceManager::get()->isBattleMode() &&

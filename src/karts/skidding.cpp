@@ -23,6 +23,7 @@
 #endif
 #include "achievements/achievements_status.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "karts/kart.hpp"
 #include "karts/kart_gfx.hpp"
 #include "karts/kart_properties.hpp"
@@ -563,6 +564,8 @@ void Skidding::update(int ticks, bool is_on_ground,
 
                     if (m_kart->getController()->canGetAchievements())
                     {
+                        if (level >= 2)
+                            WasmAchievementsBridge::get()->recordRedSkid();
                         if (RaceManager::get()->isLinearRaceMode())
                         {
                             PlayerManager::increaseAchievement(

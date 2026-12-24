@@ -19,6 +19,7 @@
 
 #include "achievements/achievements_manager.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "audio/music_manager.hpp"
 #include "audio/sfx_base.hpp"
 #include "audio/sfx_manager.hpp"
@@ -522,6 +523,18 @@ void LinearWorld::newLap(unsigned int kart_index)
     // errors. In this case the call to updateRacePosition will avoid
     // duplicated race positions as well.
     updateRacePosition();
+
+    if (kart->getController()->canGetAchievements())
+    {
+        WasmAchievementsBridge::get()->recordLapCompleted(
+            kart_info.m_finished_laps, getTimeTicks());
+        if (raceHasLaps() && lap_count >= 2 &&
+            kart_info.m_finished_laps + 1 == lap_count)
+        {
+            WasmAchievementsBridge::get()->recordEnteredFinalLap(
+                kart->getPosition());
+        }
+    }
 
     // Race finished
     // We compute the exact moment the kart crossed the line

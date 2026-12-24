@@ -24,6 +24,7 @@
 #include "challenges/challenge_status.hpp"
 #include "challenges/unlock_manager.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "config/user_config.hpp"
 #include "font/bold_face.hpp"
 #include "font/font_manager.hpp"
@@ -2273,7 +2274,14 @@ void Kart::updateNitro(int ticks)
     }
 
 
+    float energy_before = m_collected_energy;
     m_collected_energy -= m_consumption_per_tick*ticks;
+    float energy_burned = energy_before - (m_collected_energy > 0 ? m_collected_energy : 0.0f);
+    if (!rewinding && energy_burned > 0.0f &&
+        getController() && getController()->canGetAchievements())
+    {
+        WasmAchievementsBridge::get()->recordNitroUsed(energy_burned);
+    }
     if (m_collected_energy < 0)
     {
         if(m_nitro_sound->getStatus() == SFXBase::SFX_PLAYING && !rewinding)

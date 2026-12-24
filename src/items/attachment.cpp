@@ -22,6 +22,7 @@
 #include "achievements/achievements_status.hpp"
 #include "audio/sfx_base.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "config/stk_config.hpp"
 #include "config/user_config.hpp"
 #include "graphics/explosion.hpp"
@@ -274,6 +275,7 @@ void Attachment::hitBanana(ItemState *item_state)
 {
     if (m_kart->getController()->canGetAchievements())
     {
+        WasmAchievementsBridge::get()->recordBananaHit();
         PlayerManager::increaseAchievement(AchievementsStatus::BANANA, 1);
         if (RaceManager::get()->isLinearRaceMode())
             PlayerManager::increaseAchievement(AchievementsStatus::BANANA_1RACE, 1);

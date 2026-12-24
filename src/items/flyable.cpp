@@ -29,6 +29,7 @@
 #include "audio/sfx_base.hpp"
 #include "achievements/achievements_status.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "graphics/explosion.hpp"
 #include "graphics/irr_driver.hpp"
 #include "graphics/material.hpp"
@@ -610,7 +611,11 @@ void Flyable::explode(AbstractKart *kart_hit, PhysicalObject *object,
                 if (m_owner->getController()->canGetAchievements())
                 {
                     if (m_owner->getWorldKartId() != kart->getWorldKartId())
+                    {
                         PlayerManager::addKartHit(kart->getWorldKartId());
+                        WasmAchievementsBridge::get()->recordOpponentHit(
+                            kart->getWorldKartId());
+                    }
                     PlayerManager::increaseAchievement(AchievementsStatus::ALL_HITS, 1);
                     if (RaceManager::get()->isLinearRaceMode())
                         PlayerManager::increaseAchievement(AchievementsStatus::ALL_HITS_1RACE, 1);

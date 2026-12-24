@@ -26,6 +26,7 @@ import {
   resolve_discord_cdn_base,
 } from "/discord-avatars.js";
 import { create_time_trials_bridge } from "/time-trials.js";
+import { create_achievements_bridge } from "/achievements.js";
 import {
   init_telemetry,
   collect_environment_diagnostics,
@@ -2482,6 +2483,13 @@ async function main() {
     gzip_impl: (bytes) => pako.gzip(bytes),
     ungzip_impl: (bytes) => pako.ungzip(bytes),
     avatar_cache: globalThis.stkDiscordAvatars,
+    logger: console,
+    on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
+  });
+
+  globalThis.stkAchievements = create_achievements_bridge({
+    fetch_impl: (...args) => fetch(...args),
+    get_session_token: () => globalThis.discordSessionToken || null,
     logger: console,
     on_lifecycle: (event_name, details) => log_lifecycle(event_name, details),
   });

@@ -21,6 +21,7 @@
 #include "audio/sfx_base.hpp"
 #include "audio/sfx_manager.hpp"
 #include "config/player_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #include "config/stk_config.hpp"
 #include "items/attachment.hpp"
 #include "items/item_manager.hpp"
@@ -264,6 +265,7 @@ void Powerup::use()
     if (m_type != PowerupManager::POWERUP_NOTHING      &&
         m_kart->getController()->canGetAchievements()    )
     {
+        WasmAchievementsBridge::get()->recordPowerupUsed();
         PlayerManager::increaseAchievement(AchievementsStatus::POWERUP_USED, 1);
         if (RaceManager::get()->isLinearRaceMode())
             PlayerManager::increaseAchievement(AchievementsStatus::POWERUP_USED_1RACE, 1);

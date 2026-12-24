@@ -79,6 +79,7 @@
 #include "tracks/check_manager.hpp"
 #include "tracks/track.hpp"
 #include "tracks/track_manager.hpp"
+#include "online/wasm_achievements_bridge.hpp"
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
 #include "online/wasm_time_trial_bridge.hpp"
 #endif
@@ -455,6 +456,9 @@ void World::reset(bool restart)
     m_eliminated_karts    = 0;
     m_eliminated_players  = 0;
     m_is_network_world = false;
+
+    if (m_process_type == PT_MAIN)
+        WasmAchievementsBridge::get()->onRaceStart();
 
     for ( KartList::iterator i = m_karts.begin(); i != m_karts.end() ; ++i )
     {
@@ -866,6 +870,7 @@ void World::terminateRace()
     if (m_process_type == PT_MAIN)
     {
         updateAchievementDataEndRace();
+        WasmAchievementsBridge::get()->reportFinishedRace(this);
         PlayerManager::getCurrentPlayer()->raceFinished();
     }
 
