@@ -1148,23 +1148,25 @@ export async function record_daily_cron_winner(
     return {awarded: false};
   }
 
+  let uid = String(user_id);
+  let stats = await ensure_user_stats_ready(db, uid, now_ms);
+
   await db
     .prepare(
       `INSERT OR IGNORE INTO user_daily_wins (
          user_id, day_key, scope_type, scope_id, participants, awarded_at
        ) VALUES (?, ?, ?, ?, ?, ?)`
     )
-    .bind(String(user_id), String(day_key), String(scope_type), String(scope_id), Number(participants), now_ms)
+    .bind(uid, String(day_key), String(scope_type), String(scope_id), Number(participants), now_ms)
     .run();
 
-  let stats = await ensure_user_stats_ready(db, String(user_id), now_ms);
   let count_row = await db
     .prepare("SELECT COUNT(*) AS cnt FROM user_daily_wins WHERE user_id = ?")
-    .bind(String(user_id))
+    .bind(uid)
     .first();
   stats.daily_contested_wins = Number((count_row && count_row.cnt) || 0);
   await save_user_stats(db, stats, now_ms);
-  let {newly_unlocked} = await evaluate_and_persist_achievements(db, String(user_id), stats, [], now_ms);
+  let {newly_unlocked} = await evaluate_and_persist_achievements(db, uid, stats, [], now_ms);
   return {awarded: true, newly_unlocked};
 }
 
