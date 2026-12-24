@@ -10,6 +10,7 @@
 //   GET  /api/matches/:match_id/replay    -> stream raw gzipped .replay bytes from R2
 
 import { authenticate_session, upsert_user, ensure_scope_member } from "./time-trials.mjs";
+import { record_multiplayer_match } from "./achievements.mjs";
 
 const MAX_REPLAY_RAW_BYTES = 16 * 1024 * 1024; // 16 MiB uncompressed ASCII ceiling
 const MAX_REPLAY_GZIP_BYTES = 2 * 1024 * 1024; // 2 MiB gzipped ceiling (up to 16 karts)
@@ -276,6 +277,19 @@ async function handleCreateMatch({request, env}) {
         );
       }
     }
+  }
+
+  // Silently record human multiplayer achievements (fail-open).
+  try {
+    await record_multiplayer_match(env.TIME_TRIALS_DB, {
+      track: m.track,
+      reverse: Boolean(m.reverse),
+      results: m.results,
+      now_ms: now,
+    });
+  }
+  catch {
+    // Fail-open: achievement recording must never fail match ingestion.
   }
 
   return json_response(

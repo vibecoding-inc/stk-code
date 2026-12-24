@@ -10,6 +10,7 @@ import { handleShareAttachment } from "./share-attachment.mjs";
 import { handleInteractions } from "./interactions.mjs";
 import { handleTimeTrials } from "./time-trials.mjs";
 import { handleMatches } from "./matches.mjs";
+import { handleAchievements } from "./achievements.mjs";
 import { handleDailyCron } from "./daily-cron.mjs";
 
 export default {
@@ -37,6 +38,10 @@ export default {
 
     if (url.pathname === "/api/matches" || url.pathname.startsWith("/api/matches/")) {
       return handleMatches({request, env, ctx});
+    }
+
+    if (url.pathname.startsWith("/api/achievements/")) {
+      return handleAchievements({request, env, ctx});
     }
 
     if (url.pathname === "/api/share-attachment") {

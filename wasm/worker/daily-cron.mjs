@@ -24,6 +24,10 @@ import {
   build_daily_leaderboard_embed,
   build_daily_leaderboard_components,
 } from "./daily-leaderboard.mjs";
+import {
+  DAILY_CHAMPION_MIN_PLAYERS,
+  record_daily_cron_winner,
+} from "./achievements.mjs";
 
 export async function handleDailyCron({
   env,
@@ -109,6 +113,28 @@ export async function handleDailyCron({
       );
       let should_post_recap = yesterday_lb.total_players > 0;
       let yesterday_podium_url = null;
+
+      // Award completed, contested (>= 3 players) Daily #1 achievement idempotently (fail-open).
+      if (
+        yesterday_lb.total_players >= DAILY_CHAMPION_MIN_PLAYERS &&
+        yesterday_lb.entries &&
+        yesterday_lb.entries[0] &&
+        yesterday_lb.entries[0].user_id
+      ) {
+        try {
+          await record_daily_cron_winner(env.TIME_TRIALS_DB, {
+            user_id: yesterday_lb.entries[0].user_id,
+            day_key: yesterday,
+            scope_type,
+            scope_id,
+            participants: yesterday_lb.total_players,
+            now_ms,
+          });
+        }
+        catch {
+          // Fail-open: achievement settlement must never interrupt Daily cron posts.
+        }
+      }
 
       if ((should_lock_yesterday || should_post_recap) && origin && env.REPLAYS) {
         yesterday_podium_url = await ensure_podium_image({

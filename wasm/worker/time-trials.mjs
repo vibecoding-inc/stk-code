@@ -19,6 +19,7 @@ import {
   get_daily_window_ms,
   shift_day_key,
 } from "./daily.mjs";
+import { record_time_trial_submission } from "./achievements.mjs";
 
 const MAX_REPLAY_BYTES = 512 * 1024; // 512 KiB gzipped
 const MAX_GHOSTS_RETURNED = 20;
@@ -1846,6 +1847,33 @@ async function handleSubmitRun({request, env, ctx, fetch_impl = fetch, now_ms = 
     new_first.user_id === claims.sub &&
     (!prev_first || time_ms < prev_first.time_ms)
   );
+
+  // Silently record server-authoritative Time Trial / Daily achievements (fail-open).
+  try {
+    let rival_times_ms = (updated_lb.entries || [])
+      .filter((e) => e && e.user_id !== claims.sub && Number.isFinite(Number(e.time_ms)))
+      .map((e) => Number(e.time_ms));
+    await record_time_trial_submission(env.TIME_TRIALS_DB, {
+      user_id: claims.sub,
+      track: challenge.track,
+      reverse: Boolean(challenge.reverse),
+      kart,
+      difficulty: challenge.difficulty,
+      laps: challenge.laps,
+      is_daily,
+      day_key: is_daily ? challenge.day_key : null,
+      is_new_pb,
+      previous_pb_ms,
+      is_new_first,
+      prev_first_user_id: prev_first ? prev_first.user_id : null,
+      time_ms,
+      rival_times_ms,
+      now_ms: now,
+    });
+  }
+  catch {
+    // Fail-open: achievement recording must never fail a Time Trial run upload.
+  }
 
   // Refresh Discord embed(s) and announce new #1 if applicable.
   if (is_new_pb) {
