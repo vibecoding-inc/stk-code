@@ -51,6 +51,7 @@
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
 
+#include <algorithm>
 #include <climits>
 #include <iostream>
 
@@ -220,6 +221,47 @@ void LinearWorld::update(int ticks)
     // (like two karts at same position) can occur.
     // ---------------------------------------------------------------
     WorldWithRank::updateTrack(ticks);
+
+    // Ensure ghost karts finish at their recorded replay finish time even if
+    // sparse replay frame interpolation caused them to miss a checkline.
+    if (RaceManager::get()->hasGhostKarts() && raceHasLaps() &&
+        !isNetworkWorld() && getPhase() != RESULT_DISPLAY_PHASE &&
+        getPhase() != FINISH_PHASE)
+    {
+        const float now = getTime();
+        const int num_laps = RaceManager::get()->getNumLaps();
+        const float full_distance = num_laps * Track::getCurrentTrack()->getTrackLength();
+        std::vector<std::pair<float, unsigned int> > due_ghosts;
+        const unsigned int num_karts = getNumKarts();
+        for (unsigned int i = 0; i < num_karts; i++)
+        {
+            AbstractKart* kart = m_karts[i].get();
+            if (!kart->isGhostKart() || kart->hasFinishedRace() || kart->isEliminated())
+                continue;
+            GhostKart* gk = dynamic_cast<GhostKart*>(kart);
+            if (!gk) continue;
+            const float ghost_finish = gk->getGhostFinishTime();
+            if (ghost_finish > 0.0f && now >= ghost_finish)
+            {
+                due_ghosts.push_back(std::make_pair(ghost_finish, i));
+            }
+        }
+        if (!due_ghosts.empty())
+        {
+            std::sort(due_ghosts.begin(), due_ghosts.end());
+            for (const auto& entry : due_ghosts)
+            {
+                const float ghost_finish = entry.first;
+                const unsigned int idx = entry.second;
+                m_kart_info[idx].m_finished_laps = num_laps;
+                m_kart_info[idx].m_overall_distance =
+                    std::max(full_distance, m_kart_info[idx].m_overall_distance);
+                updateRacePosition();
+                m_karts[idx]->finishedRace(ghost_finish);
+            }
+        }
+    }
+
     updateRacePosition();
 
     const unsigned int kart_amount = getNumKarts();
@@ -571,6 +613,74 @@ void LinearWorld::newLap(unsigned int kart_index)
     kart_info.m_lap_start_ticks = getTimeTicks();
     kart->getController()->newLap(kart_info.m_finished_laps);
 }   // newLap
+
+//-----------------------------------------------------------------------------
+/** Finishes any unfinished karts and ensures final positions in ghost races
+ *  match their final finish times (since ghosts use recorded replay finish
+ *  times rather than distance-proportional linear estimates).
+ */
+void LinearWorld::terminateRace()
+{
+    if (RaceManager::get()->hasGhostKarts() && raceHasLaps() && !isNetworkWorld())
+    {
+        struct FinalEntry
+        {
+            unsigned int kart_id;
+            bool eliminated;
+            float finish_time;
+            int position;
+            int initial_position;
+        };
+
+        const unsigned int kart_amount = getNumKarts();
+        std::vector<FinalEntry> entries;
+        entries.reserve(kart_amount);
+        for (unsigned int i = 0; i < kart_amount; i++)
+        {
+            AbstractKart* kart = m_karts[i].get();
+            FinalEntry e;
+            e.kart_id = i;
+            e.eliminated = kart->isEliminated();
+            e.position = kart->getPosition();
+            e.initial_position = kart->getInitialPosition();
+            if (e.eliminated || kart->hasFinishedRace())
+                e.finish_time = kart->getFinishTime();
+            else
+                e.finish_time = estimateFinishTimeForKart(kart);
+            entries.push_back(e);
+        }
+
+        std::sort(entries.begin(), entries.end(),
+            [](const FinalEntry& a, const FinalEntry& b)
+            {
+                if (a.eliminated != b.eliminated)
+                    return !a.eliminated;
+                if (a.eliminated)
+                    return a.position < b.position;
+                if (a.finish_time != b.finish_time)
+                    return a.finish_time < b.finish_time;
+                return a.initial_position < b.initial_position;
+            });
+
+        beginSetKartPositions();
+        for (unsigned int rank = 0; rank < entries.size(); rank++)
+        {
+            setKartPosition(entries[rank].kart_id, rank + 1);
+        }
+        endSetKartPositions();
+
+        for (const FinalEntry& e : entries)
+        {
+            AbstractKart* kart = m_karts[e.kart_id].get();
+            if (!kart->hasFinishedRace() && !kart->isEliminated())
+            {
+                kart->finishedRace(e.finish_time);
+            }
+        }
+    }
+
+    WorldWithRank::terminateRace();
+}   // terminateRace
 
 //-----------------------------------------------------------------------------
 /** Returns the distance the kart has travelled along the track since

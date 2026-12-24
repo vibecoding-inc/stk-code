@@ -164,6 +164,7 @@ public:
     virtual btTransform getRescueTransform(unsigned int index) const OVERRIDE;
     virtual void  reset(bool restart=false) OVERRIDE;
     virtual void  newLap(unsigned int kart_index) OVERRIDE;
+    virtual void  terminateRace() OVERRIDE;
 
     // ------------------------------------------------------------------------
     /** Returns if this race mode has laps. */
