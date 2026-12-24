@@ -377,27 +377,9 @@ bool Achievement::recursiveCompletionCheck(AchievementInfo::goalTree &progress, 
  */
 void Achievement::onCompletion()
 {
-    //show achievement
-    // Note: the "name" variable is required, see issue #2068
-    // calling _("...", info->getName()) is invalid because getName also calls
-    // _() and thus the string it returns is mapped to a temporary buffer
-    // in theory, it should return a copy of the string, but clang tries to
-    // optimise away the copy
-    core::stringw name = m_achievement_info->getName();
-    core::stringw s = _("Completed achievement \"%s\".", name);
-    MessageQueue::add(MessageQueue::MT_ACHIEVEMENT, s);
-
-    // Sends a confirmation to the server that an achievement has been
-    // completed, if a user is signed in.
-    if (PlayerManager::isCurrentLoggedIn())
-    {
-        auto request = std::make_shared<Online::HTTPRequest>();
-        PlayerManager::setUserDetails(request, "achieving");
-        request->addParameter("achievementid", getID());
-        request->queue();
-    }
-    if (PlayerManager::getCurrentPlayer()->getUniqueID() == 1)
-    {
-        AchievementsManager::get()->getWebAchievementStatus()->achieved(m_achievement_info);
-    }
+    // Legacy built-in STK achievements are disabled in the Discord Activity
+    // fork: players.xml is provisioned fresh on launch, causing local XML
+    // achievements to re-trigger on every session. Achievements are instead
+    // tracked server-side per Discord user in Cloudflare D1.
+    return;
 }   // onCompletion
