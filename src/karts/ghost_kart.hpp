@@ -50,6 +50,8 @@ private:
 
     unsigned int                             m_last_egg_idx;
 
+    float                                    m_ghost_finish_time;
+
     bool m_finish_computed;
     bool m_replay_squashed;
     bool m_replay_bubblegum;

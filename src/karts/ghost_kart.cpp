@@ -31,6 +31,7 @@
 
 #include "LinearMath/btQuaternion.h"
 
+#include <algorithm>
 #include <ge_render_info.hpp>
 
 GhostKart::GhostKart(const std::string& ident, unsigned int world_kart_id,
@@ -40,7 +41,8 @@ GhostKart::GhostKart(const std::string& ident, unsigned int world_kart_id,
                  position, btTransform(btQuaternion(0, 0, 0, 1)),
                  HANDICAP_NONE,
                  std::make_shared<GE::GERenderInfo>(color_hue, true/*transparent*/)),
-                 m_replay_data(rd), m_last_egg_idx(0)
+                 m_replay_data(rd), m_last_egg_idx(0),
+                 m_ghost_finish_time(-1.0f)
 {
     m_graphical_y_offset = 0;
     m_finish_computed = false;
@@ -92,6 +94,8 @@ void GhostKart::reset()
     update(0);
     updateGraphics(0);
     m_last_egg_idx = 0;
+    m_finish_computed = false;
+    m_ghost_finish_time = -1.0f;
 }   // reset
 
 // ----------------------------------------------------------------------------
@@ -313,19 +317,37 @@ float GhostKart::getSpeed() const
 /** Compute the time at which the ghost finished the race */
 void GhostKart::computeFinishTime()
 {
-    // In egg hunts, the finish time is the moment at which all egs are collected
+    // In egg hunts, the finish time is the moment at which all eggs are collected
     if (RaceManager::get()->isEggHuntMode())
     {
         EasterEggHunt *world = dynamic_cast<EasterEggHunt*>(World::getWorld());
         assert(world);
-        int max_eggs = world->numberOfEggsToFind(); 
-        m_finish_time = getTimeForEggs(max_eggs);
+        int max_eggs = world->numberOfEggsToFind();
+        m_ghost_finish_time = getTimeForEggs(max_eggs);
+        if (m_ghost_finish_time <= 0.0f &&
+            m_replay_data.m_kart_list.size() == 1 &&
+            m_replay_data.m_min_time > 0.0f)
+        {
+            m_ghost_finish_time = m_replay_data.m_min_time;
+        }
     }
     else // linear races
     {
-        float full_distance = RaceManager::get()->getNumLaps()
-                            * Track::getCurrentTrack()->getTrackLength();
-        m_finish_time = getTimeForDistance(full_distance);
+        // Single-kart replays record the exact finish time in the header's
+        // min_time field. Prefer it when the lap count matches so we don't
+        // depend on replay frame distance interpolation or checklines.
+        if (m_replay_data.m_kart_list.size() == 1 &&
+            m_replay_data.m_min_time > 0.0f &&
+            m_replay_data.m_laps == (unsigned int)RaceManager::get()->getNumLaps())
+        {
+            m_ghost_finish_time = m_replay_data.m_min_time;
+        }
+        else
+        {
+            float full_distance = RaceManager::get()->getNumLaps()
+                                * Track::getCurrentTrack()->getTrackLength();
+            m_ghost_finish_time = getTimeForDistance(full_distance);
+        }
     }
     m_finish_computed = true;
 }  // computeFinishTime
@@ -337,7 +359,7 @@ float GhostKart::getGhostFinishTime()
     if (!m_finish_computed)
         computeFinishTime();
 
-    return m_finish_time;
+    return m_ghost_finish_time;
 }  // getGhostFinishTime
 
 // ----------------------------------------------------------------------------
@@ -347,8 +369,11 @@ float GhostKart::getTimeForDistance(float distance)
 {
     const GhostController* gc =
         dynamic_cast<const GhostController*>(getController());
-    
-    int current_index = gc->getCurrentReplayIndex();
+    if (!gc || m_all_replay_events.size() < 2)
+        return -1.0f;
+
+    int current_index = std::min((int)gc->getCurrentReplayIndex(),
+                                 (int)m_all_replay_events.size() - 1);
 
     // Second, get the current distance
     float current_distance = m_all_replay_events[current_index].m_distance;
@@ -358,9 +383,16 @@ float GhostKart::getTimeForDistance(float distance)
 
     // These are used to compute the time
     // upper_frame is set to current index so that the timer still runs
-    // after the ghost has finished the race
-    int lower_frame_index = current_index-1;
+    // after the ghost has finished the race.
+    // When starting at frame 0 and searching forward, start from pair (0, 1)
+    // instead of (-1, 0) so the loop does not immediately abort.
+    int lower_frame_index = current_index - 1;
     unsigned int upper_frame_index = current_index;
+    if (lower_frame_index < 0 && search_forward)
+    {
+        lower_frame_index = 0;
+        upper_frame_index = 1;
+    }
     float upper_ratio     = 0.0f;
 
     // Third, search frame by frame in the good direction
@@ -425,8 +457,11 @@ float GhostKart::getTimeForEggs(int egg_number)
 {
     const GhostController* gc =
         dynamic_cast<const GhostController*>(getController());
-    
-    int current_index = gc->getCurrentReplayIndex();
+    if (!gc || m_all_bonus_info.size() < 2)
+        return -1.0f;
+
+    int current_index = std::min((int)gc->getCurrentReplayIndex(),
+                                 (int)m_all_bonus_info.size() - 1);
 
     // Second, get the current egg number
     int current_eggs = m_all_bonus_info[current_index].m_special_value;
@@ -435,8 +470,13 @@ float GhostKart::getTimeForEggs(int egg_number)
     bool search_forward = (current_eggs < egg_number);
 
     // This used to compute the time
-    int lower_frame_index = current_index-1;
+    int lower_frame_index = current_index - 1;
     unsigned int upper_frame_index = current_index;
+    if (lower_frame_index < 0 && search_forward)
+    {
+        lower_frame_index = 0;
+        upper_frame_index = 1;
+    }
 
     // Third, search frame by frame in the good direction
     // A modified binary search would be an optimization
