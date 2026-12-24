@@ -126,6 +126,29 @@ export const COMMANDS = [
       },
     ],
   },
+  {
+    name: "achievements",
+    description: "View your personal SuperTuxKart achievements and career stats",
+    type: 1, // CHAT_INPUT
+    integration_types: [0, 1], // GUILD_INSTALL, USER_INSTALL
+    contexts: [0, 1, 2], // GUILD, BOT_DM, PRIVATE_CHANNEL
+    options: [
+      {
+        name: "category",
+        description: "Category to open (default: Overview)",
+        type: 3, // STRING
+        required: false,
+        choices: [
+          {name: "Overview", value: "overview"},
+          {name: "Distance & Skill", value: "driving"},
+          {name: "Tracks & Karts", value: "explorer"},
+          {name: "Time Trials & Daily", value: "timetrials"},
+          {name: "Multiplayer & Combat", value: "multiplayer"},
+          {name: "Secret Badges", value: "secret"},
+        ],
+      },
+    ],
+  },
 ];
 
 export async function register_commands({

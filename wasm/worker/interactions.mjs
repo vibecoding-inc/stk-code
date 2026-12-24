@@ -3,8 +3,8 @@
 // Handles:
 //   - Type 1: PING (Discord endpoint verification)
 //   - Type 4: APPLICATION_COMMAND_AUTOCOMPLETE (/timetrial track autocomplete)
-//   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel, /leaderboard)
-//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>, tt:dlb:..., tt:dlb_me:...)
+//   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel, /leaderboard, /achievements)
+//   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>, tt:dlb:..., tt:dlb_me:..., ach:tab:..., ach:share:...)
 
 import { verify_discord_signature } from "./discord-verify.mjs";
 import {
@@ -44,6 +44,13 @@ import {
   build_daily_personal_stats_embed,
   parse_daily_leaderboard_custom_id,
 } from "./daily-leaderboard.mjs";
+import { get_user_achievements_snapshot } from "./achievements.mjs";
+import {
+  normalize_achievements_view,
+  build_achievements_embed,
+  build_achievements_components,
+  parse_achievements_custom_id,
+} from "./achievements-ui.mjs";
 
 const INTERACTION_TYPE = {
   PING: 1,
@@ -340,7 +347,8 @@ export async function handleInteractions({
       cmd_name !== "timetrial" &&
       cmd_name !== "daily" &&
       cmd_name !== "daily-channel" &&
-      cmd_name !== "leaderboard"
+      cmd_name !== "leaderboard" &&
+      cmd_name !== "achievements"
     ) {
       return json_response({
         type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
@@ -374,6 +382,25 @@ export async function handleInteractions({
       guild_avatar: user.guild_avatar,
       update_guild_profile: scope.scope_type === "guild",
     }, now);
+
+    // --- /achievements ---
+    if (cmd_name === "achievements") {
+      let view = normalize_achievements_view(get_option(data.options, "category"));
+      let snapshot = await get_user_achievements_snapshot(
+        env.TIME_TRIALS_DB,
+        user.user_id,
+        {now_ms: now}
+      );
+      let display_name = user.guild_nick || user.display_name || user.username || "Player";
+      return json_response({
+        type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+        data: {
+          embeds: [build_achievements_embed(snapshot, {view, display_name, is_shared: false})],
+          components: build_achievements_components({view, user_id: user.user_id}),
+          flags: 64, // Ephemeral (private to caller by default)
+        },
+      });
+    }
 
     // --- /leaderboard ---
     if (cmd_name === "leaderboard") {
@@ -914,9 +941,77 @@ export async function handleInteractions({
     });
   }
 
-  // 4. Button clicks: Daily Leaderboard tabs/stats, Yesterday's Results, or Play/Watch (LAUNCH_ACTIVITY)
+  // 4. Button clicks: Achievements tabs/share, Daily Leaderboard tabs/stats, Yesterday's Results, or Play/Watch (LAUNCH_ACTIVITY)
   if (interaction.type === INTERACTION_TYPE.MESSAGE_COMPONENT) {
     let custom_id = String((interaction.data && interaction.data.custom_id) || "");
+
+    let ach_action = parse_achievements_custom_id(custom_id);
+    if (ach_action) {
+      let now = now_ms;
+      if (!env.TIME_TRIALS_DB) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Time Trials database is not configured yet.", flags: 64},
+        });
+      }
+      let user = get_interaction_user(interaction);
+      let scope = get_interaction_scope(interaction);
+      if (!user || !scope) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {content: "Could not determine Discord user or channel context.", flags: 64},
+        });
+      }
+      if (user.user_id !== ach_action.user_id) {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            content: "Run `/achievements` to view your own achievements.",
+            flags: 64,
+          },
+        });
+      }
+
+      await upsert_user(env.TIME_TRIALS_DB, user, now);
+      let snapshot = await get_user_achievements_snapshot(
+        env.TIME_TRIALS_DB,
+        user.user_id,
+        {now_ms: now}
+      );
+      let display_name = user.guild_nick || user.display_name || user.username || "Player";
+
+      if (ach_action.action === "share") {
+        return json_response({
+          type: RESPONSE_TYPE.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            embeds: [
+              build_achievements_embed(snapshot, {
+                view: ach_action.view,
+                display_name,
+                is_shared: true,
+              }),
+            ],
+          },
+        });
+      }
+
+      return json_response({
+        type: RESPONSE_TYPE.UPDATE_MESSAGE,
+        data: {
+          embeds: [
+            build_achievements_embed(snapshot, {
+              view: ach_action.view,
+              display_name,
+              is_shared: false,
+            }),
+          ],
+          components: build_achievements_components({
+            view: ach_action.view,
+            user_id: user.user_id,
+          }),
+        },
+      });
+    }
 
     let dlb_action = parse_daily_leaderboard_custom_id(custom_id);
     if (dlb_action) {
