@@ -22,6 +22,7 @@ import {
 } from "../launcher/race-transition.js";
 import { create_asset_cache } from "../launcher/idb-cache.js";
 import { create_prepare_launch_controller } from "../launcher/prepare-launch.js";
+import { create_runtime_bridges } from "../launcher/runtime-bridges.js";
 
 function create_memory_storage() {
   let map = new Map();
@@ -331,4 +332,89 @@ test("prepare-launch handles Time Trial single-track load, quality-picker abort/
   assert.ok(events.includes("run_wasm"));
   assert.ok(events.includes("sync_idbfs"));
   void release_first_load;
+});
+
+test("runtime bridges expose unified globalThis.stkRuntime namespace with dynamic getters and legacy aliases", () => {
+  let i18n = create_translator("en");
+  let store = create_launcher_store({i18n, saved_initial_quality: "mid"});
+  let view = create_stub_view(store);
+  let calls = [];
+  let telemetry_stub = {record: (e) => calls.push(["tel", e]), flush: () => calls.push(["tel_flush"])};
+  let asset_cache = {
+    sync_idbfs: () => calls.push("sync_idbfs"),
+    load_idbfs: () => calls.push("load_idbfs"),
+  };
+  let diagnostics = {
+    get_telemetry: () => telemetry_stub,
+    log_lifecycle: (ev, data) => calls.push(["lifecycle", ev, data]),
+  };
+  let global_scope = {
+    localStorage: create_memory_storage(),
+    Module: {
+      _stk_reconnect_on_done: (req_id, ok, ptr) => calls.push(["reconnect_done", req_id, ok, ptr]),
+    },
+  };
+
+  let bridges = create_runtime_bridges({
+    store,
+    view,
+    asset_cache,
+    diagnostics,
+    global_scope,
+    window_obj: {location: {search: ""}},
+    logger: {warn: () => {}, error: () => {}},
+  });
+
+  bridges.register_early_bridges({pip_controller: {isInPip: () => false}});
+
+  let rt = global_scope.stkRuntime;
+  assert.ok(rt);
+
+  // Storage facade delegates to asset_cache
+  rt.storage.syncIdbfs();
+  rt.storage.loadIdbfs();
+  assert.deepEqual(calls.slice(0, 2), ["sync_idbfs", "load_idbfs"]);
+
+  // Early-initialized bridges are wired on both stkRuntime and legacy globals
+  assert.strictEqual(rt.viewport, global_scope.stkViewport);
+  assert.strictEqual(rt.controls.motionSensors, global_scope.stkMotionSensors);
+  assert.strictEqual(rt.controls.keyboardLayout, global_scope.stkKeyboardLayout);
+  assert.strictEqual(rt.perf, global_scope.stkPerfMonitor);
+  assert.strictEqual(rt.telemetry, telemetry_stub);
+  assert.equal(typeof rt.discord.share.isAvailable, "function");
+  assert.equal(typeof rt.discord.share.captureAndShare, "function");
+
+  // Lazy bridges return null before boot and reflect assignments afterward
+  assert.equal(rt.discord.presence, null);
+  assert.equal(rt.discord.invite, null);
+  assert.equal(rt.transition, null);
+  assert.equal(rt.lan.bridge, null);
+  assert.equal(rt.timeTrials, null);
+  assert.equal(rt.achievements, null);
+
+  // lan.reconnect before main() invokes C++ fallback callback instead of stalling
+  rt.lan.reconnect(7);
+  assert.deepEqual(calls[calls.length - 1], ["reconnect_done", 7, 0, 0]);
+
+  // Assigning lazy bridges updates stkRuntime getters live
+  let fake_presence = {update: () => {}};
+  let fake_lan = {isAvailable: () => true};
+  let fake_tt = {getPreparedChallengeJson: () => "{}"};
+  let fake_ach = {reportRace: () => {}};
+  let fake_transition = {show: () => {}, hide: () => {}};
+  global_scope.stkDiscordPresence = fake_presence;
+  global_scope.stkLanBridge = fake_lan;
+  global_scope.stkTimeTrials = fake_tt;
+  global_scope.stkAchievements = fake_ach;
+  global_scope.stkRaceTransition = fake_transition;
+  global_scope.stkReconnectLanBridge = (id) => calls.push(["reconnect_live", id]);
+
+  assert.strictEqual(rt.discord.presence, fake_presence);
+  assert.strictEqual(rt.lan.bridge, fake_lan);
+  assert.strictEqual(rt.timeTrials, fake_tt);
+  assert.strictEqual(rt.achievements, fake_ach);
+  assert.strictEqual(rt.transition, fake_transition);
+
+  rt.lan.reconnect(9);
+  assert.deepEqual(calls[calls.length - 1], ["reconnect_live", 9]);
 });

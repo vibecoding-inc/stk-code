@@ -322,6 +322,12 @@ export function create_runtime_bridges({
           if (typeof global_scope.stkReconnectLanBridge === "function") {
             global_scope.stkReconnectLanBridge(req_id);
           }
+          else {
+            let mod = get_module();
+            if (mod && typeof mod._stk_reconnect_on_done === "function") {
+              mod._stk_reconnect_on_done(req_id, 0, 0);
+            }
+          }
         },
       },
       get timeTrials() { return global_scope.stkTimeTrials || null; },
