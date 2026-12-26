@@ -53,6 +53,7 @@
 #include "online/request_manager.hpp"
 #include "online/xml_request.hpp"
 #include "race/race_manager.hpp"
+#include "utils/simple_json.hpp"
 #include "replay/replay_recorder.hpp"
 #include "tracks/check_manager.hpp"
 #include "tracks/track.hpp"
@@ -2370,42 +2371,6 @@ void ServerLobby::checkRaceFinished()
 }   // checkRaceFinished
 
 //-----------------------------------------------------------------------------
-namespace
-{
-std::string escapeJsonString(const std::string& input)
-{
-    std::string out;
-    out.reserve(input.size() + 8);
-    for (unsigned char c : input)
-    {
-        switch (c)
-        {
-        case '"':  out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\b': out += "\\b";  break;
-        case '\f': out += "\\f";  break;
-        case '\n': out += "\\n";  break;
-        case '\r': out += "\\r";  break;
-        case '\t': out += "\\t";  break;
-        default:
-            if (c < 0x20)
-            {
-                char buf[8];
-                snprintf(buf, sizeof(buf), "\\u%04x", (unsigned int)c);
-                out += buf;
-            }
-            else
-            {
-                out.push_back((char)c);
-            }
-            break;
-        }
-    }
-    return out;
-}
-}   // namespace
-
-//-----------------------------------------------------------------------------
 /** Captures per-kart peer port, AI flag, and kart color at race start so
  *  players who disconnect mid-race still preserve their Discord attribution
  *  when emitGatewayMatchResult() runs at race end.
@@ -2490,8 +2455,8 @@ void ServerLobby::emitGatewayMatchResult()
 
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
-    oss << "{\"track\":\"" << escapeJsonString(Track::getCurrentTrack()->getIdent()) << "\""
-        << ",\"mode\":\"" << escapeJsonString(RaceManager::get()->getMinorModeName()) << "\""
+    oss << "{\"track\":\"" << SimpleJson::escape(Track::getCurrentTrack()->getIdent()) << "\""
+        << ",\"mode\":\"" << SimpleJson::escape(RaceManager::get()->getMinorModeName()) << "\""
         << ",\"difficulty\":" << (int)RaceManager::get()->getDifficulty()
         << ",\"laps\":" << num_laps
         << ",\"reverse\":" << (RaceManager::get()->getReverseTrack() ? "true" : "false")
@@ -2500,7 +2465,7 @@ void ServerLobby::emitGatewayMatchResult()
     if (replay_path.empty())
         oss << "null";
     else
-        oss << "\"" << escapeJsonString(replay_path) << "\"";
+        oss << "\"" << SimpleJson::escape(replay_path) << "\"";
 
     oss << ",\"results\":[";
     bool first = true;
@@ -2546,8 +2511,8 @@ void ServerLobby::emitGatewayMatchResult()
         const bool has_time = !dnf && finish_sec > 0.0f;
 
         oss << "{\"kart_index\":" << k
-            << ",\"display_name\":\"" << escapeJsonString(display_name) << "\""
-            << ",\"kart\":\"" << escapeJsonString(kart->getIdent()) << "\""
+            << ",\"display_name\":\"" << SimpleJson::escape(display_name) << "\""
+            << ",\"kart\":\"" << SimpleJson::escape(kart->getIdent()) << "\""
             << ",\"kart_color\":" << kart_color
             << ",\"rank\":" << kart->getPosition()
             << ",\"finish_time_ms\":";

@@ -26,6 +26,7 @@
 #endif
 
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include "utils/simple_json.hpp"
 #include "utils/wasm_bridge.hpp"
 #include <sstream>
 #endif
@@ -415,29 +416,6 @@ void RichPresence::update(bool force)
         return;
     m_last = now;
 
-    auto escape_json = [](const std::string& s) -> std::string {
-        std::string out;
-        out.reserve(s.size() + 8);
-        for (unsigned char c : s)
-        {
-            switch (c)
-            {
-                case '"':  out += "\\\""; break;
-                case '\\': out += "\\\\"; break;
-                case '\b': out += "\\b";  break;
-                case '\f': out += "\\f";  break;
-                case '\n': out += "\\n";  break;
-                case '\r': out += "\\r";  break;
-                case '\t': out += "\\t";  break;
-                default:
-                    if (c >= 0x20)
-                        out.push_back((char)c);
-                    break;
-            }
-        }
-        return out;
-    };
-
     World* world = World::getWorld();
     RaceManager* rm = RaceManager::get();
     auto cl = LobbyProtocol::get<ClientLobby>();
@@ -522,12 +500,12 @@ void RichPresence::update(bool force)
 
     std::ostringstream oss;
     oss << "{"
-        << "\"phase\":\"" << escape_json(phase) << "\","
-        << "\"track_ident\":\"" << escape_json(track_ident) << "\","
-        << "\"track_name\":\"" << escape_json(track_name) << "\","
-        << "\"kart_ident\":\"" << escape_json(kart_ident) << "\","
-        << "\"kart_name\":\"" << escape_json(kart_name) << "\","
-        << "\"mode_name\":\"" << escape_json(mode_name) << "\","
+        << "\"phase\":\"" << SimpleJson::escape(phase) << "\","
+        << "\"track_ident\":\"" << SimpleJson::escape(track_ident) << "\","
+        << "\"track_name\":\"" << SimpleJson::escape(track_name) << "\","
+        << "\"kart_ident\":\"" << SimpleJson::escape(kart_ident) << "\","
+        << "\"kart_name\":\"" << SimpleJson::escape(kart_name) << "\","
+        << "\"mode_name\":\"" << SimpleJson::escape(mode_name) << "\","
         << "\"rank\":" << rank << ","
         << "\"total_karts\":" << total_karts << ","
         << "\"is_time_trial\":" << (is_time_trial ? "true" : "false") << ","

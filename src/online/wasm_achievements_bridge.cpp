@@ -26,36 +26,13 @@
 #include "race/race_manager.hpp"
 #include "tracks/track.hpp"
 #include "tracks/track_manager.hpp"
+#include "utils/simple_json.hpp"
 #include "utils/wasm_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
-
-namespace
-{
-
-std::string escapeJson(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out.push_back('\\');
-            out.push_back(c);
-        }
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out.push_back(c);
-    }
-    return out;
-}
-
-}   // namespace
 
 // ----------------------------------------------------------------------------
 WasmAchievementsBridge::WasmAchievementsBridge()
@@ -290,8 +267,8 @@ void WasmAchievementsBridge::reportFinishedRace(World* world)
     std::ostringstream json;
     json << std::fixed << std::setprecision(2);
     json << "{"
-         << "\"track\":\"" << escapeJson(track_ident) << "\","
-         << "\"kart\":\"" << escapeJson(kart_ident) << "\","
+         << "\"track\":\"" << SimpleJson::escape(track_ident) << "\","
+         << "\"kart\":\"" << SimpleJson::escape(kart_ident) << "\","
          << "\"reverse\":" << (reverse ? "true" : "false") << ","
          << "\"laps\":" << laps << ","
          << "\"default_laps\":" << default_laps << ","

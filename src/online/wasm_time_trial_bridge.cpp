@@ -51,156 +51,12 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "utils/simple_json.hpp"
 #include "utils/wasm_bridge.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
-
-namespace
-{
-
-// Minimal JSON field extractors for our flat Worker/JS bridge payloads.
-// Avoids pulling in an external JSON library or inflating supertuxkart.wasm.
-bool extractJsonString(const std::string& json, const std::string& key, std::string& out)
-{
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return false;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return false;
-    pos++;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n'))
-        pos++;
-    if (pos >= json.size() || json[pos] != '"') return false;
-    pos++;
-    std::string result;
-    while (pos < json.size())
-    {
-        char c = json[pos++];
-        if (c == '\\' && pos < json.size())
-        {
-            char esc = json[pos++];
-            if (esc == '"' || esc == '\\' || esc == '/') result.push_back(esc);
-            else if (esc == 'n') result.push_back('\n');
-            else if (esc == 't') result.push_back('\t');
-            else result.push_back(esc);
-        }
-        else if (c == '"')
-        {
-            out = result;
-            return true;
-        }
-        else
-        {
-            result.push_back(c);
-        }
-    }
-    return false;
-}
-
-bool extractJsonInt(const std::string& json, const std::string& key, int& out)
-{
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return false;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return false;
-    pos++;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t'))
-        pos++;
-    char* end = nullptr;
-    long val = std::strtol(json.c_str() + pos, &end, 10);
-    if (end == json.c_str() + pos) return false;
-    out = (int)val;
-    return true;
-}
-
-bool extractJsonBool(const std::string& json, const std::string& key, bool& out)
-{
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return false;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return false;
-    pos++;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t'))
-        pos++;
-    if (json.compare(pos, 4, "true") == 0)
-    {
-        out = true;
-        return true;
-    }
-    if (json.compare(pos, 5, "false") == 0)
-    {
-        out = false;
-        return true;
-    }
-    return false;
-}
-
-bool extractJsonStringArray(const std::string& json, const std::string& key,
-                            std::vector<std::string>& out)
-{
-    std::string needle = "\"" + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return false;
-    pos = json.find('[', pos + needle.size());
-    if (pos == std::string::npos) return false;
-    pos++;
-    out.clear();
-    while (pos < json.size())
-    {
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
-                                     json[pos] == '\n' || json[pos] == ','))
-            pos++;
-        if (pos >= json.size() || json[pos] == ']')
-            return true;
-        if (json[pos] != '"')
-            return false;
-        pos++;
-        std::string item;
-        while (pos < json.size())
-        {
-            char c = json[pos++];
-            if (c == '\\' && pos < json.size())
-            {
-                item.push_back(json[pos++]);
-            }
-            else if (c == '"')
-            {
-                out.push_back(item);
-                break;
-            }
-            else
-            {
-                item.push_back(c);
-            }
-        }
-    }
-    return false;
-}
-
-std::string escapeJsonString(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out.push_back('\\');
-            out.push_back(c);
-        }
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out.push_back(c);
-    }
-    return out;
-}
-
-}   // namespace
 
 // ----------------------------------------------------------------------------
 WasmTimeTrialBridge::WasmTimeTrialBridge()
@@ -263,9 +119,9 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     if (json.empty()) return;
 
     std::string cid, track;
-    if (!extractJsonString(json, "challenge_id", cid) || cid.empty())
+    if (!SimpleJson::extractString(json, "challenge_id", cid) || cid.empty())
         return;
-    if (!extractJsonString(json, "track", track) || track.empty())
+    if (!SimpleJson::extractString(json, "track", track) || track.empty())
         return;
 
     int diff = 2;
@@ -279,31 +135,31 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     std::string kart_rule_type = "any";
     std::string kart_rule_value;
     std::string kart_rule_label;
-    extractJsonInt(json, "difficulty", diff);
-    extractJsonInt(json, "laps", laps);
-    extractJsonBool(json, "reverse", rev);
-    extractJsonBool(json, "is_daily", is_daily);
-    extractJsonInt(json, "daily_number", daily_number);
-    extractJsonBool(json, "watch_best", watch_best);
-    extractJsonBool(json, "is_expired", is_expired);
-    extractJsonString(json, "day_key", day_key);
-    extractJsonString(json, "kart_rule_type", kart_rule_type);
-    extractJsonString(json, "kart_rule_value", kart_rule_value);
-    extractJsonString(json, "kart_rule_label", kart_rule_label);
+    SimpleJson::extractInt(json, "difficulty", diff);
+    SimpleJson::extractInt(json, "laps", laps);
+    SimpleJson::extractBool(json, "reverse", rev);
+    SimpleJson::extractBool(json, "is_daily", is_daily);
+    SimpleJson::extractInt(json, "daily_number", daily_number);
+    SimpleJson::extractBool(json, "watch_best", watch_best);
+    SimpleJson::extractBool(json, "is_expired", is_expired);
+    SimpleJson::extractString(json, "day_key", day_key);
+    SimpleJson::extractString(json, "kart_rule_type", kart_rule_type);
+    SimpleJson::extractString(json, "kart_rule_value", kart_rule_value);
+    SimpleJson::extractString(json, "kart_rule_label", kart_rule_label);
 
     std::vector<std::string> ghosts;
     std::vector<std::string> ghost_user_ids;
     std::vector<std::string> ghost_names;
     std::vector<std::string> ghost_avatars;
     std::vector<std::string> ghost_is_self;
-    extractJsonString(json, "self_user_id", m_self_user_id);
-    extractJsonString(json, "self_name", m_self_name);
-    extractJsonString(json, "self_avatar", m_self_avatar);
-    extractJsonStringArray(json, "ghost_files", ghosts);
-    extractJsonStringArray(json, "ghost_user_ids", ghost_user_ids);
-    extractJsonStringArray(json, "ghost_names", ghost_names);
-    extractJsonStringArray(json, "ghost_avatars", ghost_avatars);
-    extractJsonStringArray(json, "ghost_is_self", ghost_is_self);
+    SimpleJson::extractString(json, "self_user_id", m_self_user_id);
+    SimpleJson::extractString(json, "self_name", m_self_name);
+    SimpleJson::extractString(json, "self_avatar", m_self_avatar);
+    SimpleJson::extractStringArray(json, "ghost_files", ghosts);
+    SimpleJson::extractStringArray(json, "ghost_user_ids", ghost_user_ids);
+    SimpleJson::extractStringArray(json, "ghost_names", ghost_names);
+    SimpleJson::extractStringArray(json, "ghost_avatars", ghost_avatars);
+    SimpleJson::extractStringArray(json, "ghost_is_self", ghost_is_self);
 
     m_challenge_id = cid;
     m_track = track;
@@ -566,8 +422,8 @@ void WasmTimeTrialBridge::submitCompletedRun(const std::string& replay_full_path
 
     std::ostringstream meta;
     meta << "{"
-         << "\"challenge_id\":\"" << escapeJsonString(m_challenge_id) << "\","
-         << "\"kart\":\"" << escapeJsonString(kart_ident) << "\","
+         << "\"challenge_id\":\"" << SimpleJson::escape(m_challenge_id) << "\","
+         << "\"kart\":\"" << SimpleJson::escape(kart_ident) << "\","
          << "\"kart_color\":" << kart_color << ","
          << "\"time_ms\":" << time_ms << ","
          << "\"replay_version\":" << replay_version
@@ -656,24 +512,24 @@ void WasmTimeTrialBridge::onGhostsReady(uint32_t req_id, int http_status,
 
     if (http_status == 200 && !json.empty())
     {
-        extractJsonString(json, "self_user_id", m_self_user_id);
-        extractJsonString(json, "self_name", m_self_name);
-        extractJsonString(json, "self_avatar", m_self_avatar);
+        SimpleJson::extractString(json, "self_user_id", m_self_user_id);
+        SimpleJson::extractString(json, "self_name", m_self_name);
+        SimpleJson::extractString(json, "self_avatar", m_self_avatar);
         bool is_expired = m_is_expired;
-        if (extractJsonBool(json, "is_expired", is_expired))
+        if (SimpleJson::extractBool(json, "is_expired", is_expired))
             m_is_expired = is_expired;
         std::vector<std::string> ghosts;
-        if (extractJsonStringArray(json, "ghost_files", ghosts))
+        if (SimpleJson::extractStringArray(json, "ghost_files", ghosts))
         {
             m_ghost_files = std::move(ghosts);
             m_ghost_user_ids.clear();
             m_ghost_names.clear();
             m_ghost_avatars.clear();
             m_ghost_is_self.clear();
-            extractJsonStringArray(json, "ghost_user_ids", m_ghost_user_ids);
-            extractJsonStringArray(json, "ghost_names", m_ghost_names);
-            extractJsonStringArray(json, "ghost_avatars", m_ghost_avatars);
-            extractJsonStringArray(json, "ghost_is_self", m_ghost_is_self);
+            SimpleJson::extractStringArray(json, "ghost_user_ids", m_ghost_user_ids);
+            SimpleJson::extractStringArray(json, "ghost_names", m_ghost_names);
+            SimpleJson::extractStringArray(json, "ghost_avatars", m_ghost_avatars);
+            SimpleJson::extractStringArray(json, "ghost_is_self", m_ghost_is_self);
         }
     }
 
@@ -729,10 +585,10 @@ void WasmTimeTrialBridge::onSubmitResult(uint32_t req_id, int http_status,
     bool is_new_first = false;
     int rank = 0;
     int total = 0;
-    extractJsonBool(json, "is_new_pb", is_new_pb);
-    extractJsonBool(json, "is_new_first", is_new_first);
-    extractJsonInt(json, "rank", rank);
-    extractJsonInt(json, "total_players", total);
+    SimpleJson::extractBool(json, "is_new_pb", is_new_pb);
+    SimpleJson::extractBool(json, "is_new_first", is_new_first);
+    SimpleJson::extractInt(json, "rank", rank);
+    SimpleJson::extractInt(json, "total_players", total);
 
     if (is_new_first)
     {

@@ -35,6 +35,7 @@
 #include "states_screens/online/networking_lobby.hpp"
 #include "states_screens/state_manager.hpp"
 #include "utils/log.hpp"
+#include "utils/simple_json.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/time.hpp"
 #include "utils/translation.hpp"
@@ -58,25 +59,6 @@ namespace
 const int MAX_AUTO_RECONNECT_ATTEMPTS = 5;
 const uint64_t RECOVERY_WINDOW_MS = 10000;
 const size_t MAX_RECOVERIES_IN_WINDOW = 3;
-
-std::string escapeJson(const std::string& s)
-{
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out.push_back('\\');
-            out.push_back(c);
-        }
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out.push_back(c);
-    }
-    return out;
-}
 
 std::string toLowerAscii(std::string s)
 {
@@ -163,7 +145,7 @@ void ActivityReconnectScreen::logDisconnectTelemetry(const irr::core::stringw& r
     std::ostringstream oss;
     oss << "{"
         << "\"event\":\"server_disconnected\","
-        << "\"reason\":\"" << escapeJson(reason_utf8) << "\","
+        << "\"reason\":\"" << SimpleJson::escape(reason_utf8) << "\","
         << "\"in_world\":" << (in_world ? "true" : "false") << ","
         << "\"auto_reconnect\":" << (auto_reconnect ? "true" : "false") << ","
         << "\"ws\":" << ws_state
@@ -191,12 +173,12 @@ void ActivityReconnectScreen::recoverFromForbiddenScreen(const std::string& forb
 
     std::ostringstream oss;
     oss << "{"
-        << "\"forbidden_screen\":\"" << escapeJson(forbidden_screen) << "\","
-        << "\"stack\":\"" << escapeJson(stack_snapshot) << "\","
+        << "\"forbidden_screen\":\"" << SimpleJson::escape(forbidden_screen) << "\","
+        << "\"stack\":\"" << SimpleJson::escape(stack_snapshot) << "\","
         << "\"mode\":\"" << (is_tt ? "time_trial" : "multiplayer") << "\","
         << "\"in_world\":" << (in_world ? "true" : "false") << ","
         << "\"exist_host\":" << (has_host ? "true" : "false") << ","
-        << "\"last_host_error\":\"" << escapeJson(last_err) << "\","
+        << "\"last_host_error\":\"" << SimpleJson::escape(last_err) << "\","
         << "\"recoveries_in_10s\":" << ts.size()
         << "}";
     logTelemetryError("nav-guard", oss.str());
