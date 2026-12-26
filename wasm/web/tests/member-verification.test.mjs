@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  MEMBER_VERIFY_TTL_MS,
-  verify_guild_scope_members,
   query_daily_scope_leaderboard,
-  query_verified_leaderboard,
   handleTimeTrials,
 } from "../../worker/time-trials.mjs";
+import {
+  MEMBER_VERIFY_TTL_MS,
+  verify_guild_scope_members,
+  query_verified_leaderboard,
+} from "../../worker/db/member-verification.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
 import { handleInteractions } from "../../worker/interactions.mjs";
-import { sign_jwt } from "../../worker/jwt.mjs";
+import { sign_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_JWT_SECRET = "member-verification-test-secret-0123456789";
 

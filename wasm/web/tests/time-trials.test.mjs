@@ -8,8 +8,8 @@ import {
   ensure_podium_image,
   build_challenge_embed,
 } from "../../worker/time-trials.mjs";
-import { sign_jwt } from "../../worker/jwt.mjs";
-import { autocomplete_tracks, DEFAULT_LAPS } from "../../worker/tracks.mjs";
+import { sign_jwt } from "../../worker/lib/jwt.mjs";
+import { autocomplete_tracks, DEFAULT_LAPS } from "../../worker/lib/tracks.mjs";
 import { COMMANDS, register_commands } from "../../scripts/register-commands.mjs";
 
 const TEST_JWT_SECRET = "time-trials-test-jwt-secret-0123456789";

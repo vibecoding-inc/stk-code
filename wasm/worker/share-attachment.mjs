@@ -8,25 +8,16 @@
 //   Content-Type: multipart/form-data (field "file")
 // Returns: { attachment: { url: "https://cdn.discordapp.com/..." } }
 
-const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB
+import { json_response, extract_bearer } from "./lib/http.mjs";
 
-function json_response(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {"Content-Type": "application/json"},
-  });
-}
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB
 
 export async function handleShareAttachment({request, env}) {
   if (request.method !== "POST") {
     return new Response("Method Not Allowed", {status: 405});
   }
 
-  let auth_header = request.headers.get("Authorization") || "";
-  if (!auth_header.startsWith("Bearer ") || auth_header.length <= "Bearer ".length) {
-    return json_response({error: "Missing Bearer authorization token."}, 401);
-  }
-  let access_token = auth_header.slice("Bearer ".length).trim();
+  let access_token = extract_bearer(request);
   if (!access_token) {
     return json_response({error: "Missing Bearer authorization token."}, 401);
   }

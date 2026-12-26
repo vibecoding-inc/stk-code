@@ -9,7 +9,13 @@
 //   GET  /api/matches/:match_id           -> single match metadata + scoreboard
 //   GET  /api/matches/:match_id/replay    -> stream raw gzipped .replay bytes from R2
 
-import { authenticate_session, upsert_user, ensure_scope_member } from "./time-trials.mjs";
+import {
+  json_response,
+  clean_optional_str,
+  parse_int_in_range,
+} from "./lib/http.mjs";
+import { authenticate_session, authenticate_gateway } from "./lib/auth.mjs";
+import { upsert_user, ensure_scope_member } from "./db/users.mjs";
 import { record_multiplayer_match } from "./achievements.mjs";
 
 const MAX_REPLAY_RAW_BYTES = 16 * 1024 * 1024; // 16 MiB uncompressed ASCII ceiling
@@ -17,46 +23,6 @@ const MAX_REPLAY_GZIP_BYTES = 2 * 1024 * 1024; // 2 MiB gzipped ceiling (up to 1
 const MAX_RESULTS_PER_MATCH = 32;
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 50;
-
-function json_response(body, status = 200, extra_headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      ...extra_headers,
-    },
-  });
-}
-
-function extract_bearer(request) {
-  let header = request.headers.get("Authorization") || "";
-  if (!header.startsWith("Bearer ")) return null;
-  let token = header.slice("Bearer ".length).trim();
-  return token || null;
-}
-
-function constant_time_equal(a, b) {
-  if (typeof a !== "string" || typeof b !== "string") return false;
-  let a_bytes = new TextEncoder().encode(a);
-  let b_bytes = new TextEncoder().encode(b);
-  if (a_bytes.length !== b_bytes.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a_bytes.length; i++) {
-    diff |= a_bytes[i] ^ b_bytes[i];
-  }
-  return diff === 0;
-}
-
-function authenticate_gateway(request, env) {
-  if (!env || !env.GATEWAY_API_SECRET) {
-    return {error: json_response({error: "GATEWAY_API_SECRET is not configured."}, 503)};
-  }
-  let token = extract_bearer(request);
-  if (!token || !constant_time_equal(token, env.GATEWAY_API_SECRET)) {
-    return {error: json_response({error: "Unauthorized gateway token."}, 401)};
-  }
-  return {ok: true};
-}
 
 function is_gzip_bytes(bytes) {
   return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
@@ -75,19 +41,6 @@ export async function ensure_gzipped_bytes(input_bytes) {
   }).pipeThrough(new CompressionStream("gzip"));
   let compressed = await new Response(stream).arrayBuffer();
   return new Uint8Array(compressed);
-}
-
-function clean_optional_str(value, max_len = 128) {
-  if (typeof value !== "string") return null;
-  let trimmed = value.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, max_len);
-}
-
-function parse_int_in_range(value, min, max, fallback = null) {
-  let num = Number(value);
-  if (!Number.isInteger(num) || num < min || num > max) return fallback;
-  return num;
 }
 
 function validate_match_payload(body) {

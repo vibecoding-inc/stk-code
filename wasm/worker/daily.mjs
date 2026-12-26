@@ -3,7 +3,7 @@
 // Every Discord server and DM shares the same global Daily Challenge for a given
 // Europe/Vienna calendar date (`YYYY-MM-DD`), rolling over at 00:00:00 Vienna time.
 
-import { STANDARD_TRACKS, format_kart_name } from "./tracks.mjs";
+import { STANDARD_TRACKS, format_kart_name } from "./lib/tracks.mjs";
 
 export const DAILY_TIMEZONE = "Europe/Vienna";
 export const DAILY_EPOCH = "2026-12-01";

@@ -16,8 +16,10 @@ import {
   STANDARD_TRACKS,
   KART_NAMES,
   get_track,
-} from "./tracks.mjs";
-import { verify_jwt } from "./jwt.mjs";
+} from "./lib/tracks.mjs";
+import { json_response } from "./lib/http.mjs";
+import { authenticate_session } from "./lib/auth.mjs";
+import { upsert_user } from "./db/users.mjs";
 
 export const OFFICIAL_TRACK_COUNT = STANDARD_TRACKS.length; // 21
 export const OFFICIAL_KART_COUNT = Object.keys(KART_NAMES).length; // 18
@@ -303,16 +305,6 @@ export const ACHIEVEMENTS = [
 ];
 
 export const ACHIEVEMENT_BY_ID = new Map(ACHIEVEMENTS.map((a) => [a.id, a]));
-
-function json_response(body, status = 200, extra_headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      ...extra_headers,
-    },
-  });
-}
 
 function safe_json_parse(raw, fallback) {
   if (typeof raw !== "string" || !raw) return fallback;
@@ -1448,53 +1440,12 @@ export async function get_user_achievements_snapshot(db, user_id, {now_ms = Date
 /**
  * Worker HTTP handler for `/api/achievements/*` routes.
  */
-function extract_bearer(request) {
-  let header = request.headers.get("Authorization") || "";
-  if (!header.startsWith("Bearer ")) return null;
-  let token = header.slice("Bearer ".length).trim();
-  return token || null;
-}
-
-async function authenticate_session_local(request, env) {
-  if (!env.JWT_SECRET) {
-    return {error: json_response({error: "JWT_SECRET is not configured."}, 503)};
-  }
-  let token = extract_bearer(request);
-  if (!token) {
-    return {error: json_response({error: "Missing Bearer session token."}, 401)};
-  }
-  let claims = await verify_jwt(token, env.JWT_SECRET);
-  if (!claims || !claims.sub || !claims.scope_type || !claims.scope_id) {
-    return {error: json_response({error: "Invalid or expired session token."}, 401)};
-  }
-  return {claims};
-}
-
-async function upsert_user_local(db, {user_id, username, display_name, avatar = null}, now = Date.now()) {
-  if (!db || !user_id) return;
-  let safe_username = String(username || "Player").slice(0, 64);
-  let safe_display = String(display_name || safe_username).slice(0, 64);
-  let safe_avatar = typeof avatar === "string" && avatar.trim() ? avatar.trim().slice(0, 128) : null;
-  await db
-    .prepare(
-      `INSERT INTO users (user_id, username, display_name, avatar, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         username = excluded.username,
-         display_name = excluded.display_name,
-         avatar = COALESCE(excluded.avatar, users.avatar),
-         updated_at = excluded.updated_at`
-    )
-    .bind(user_id, safe_username, safe_display, safe_avatar, now)
-    .run();
-}
-
 export async function handleAchievements({request, env, now_ms = Date.now()}) {
   if (!env || !env.TIME_TRIALS_DB) {
     return json_response({error: "TIME_TRIALS_DB is not configured."}, 503);
   }
 
-  let auth = await authenticate_session_local(request, env);
+  let auth = await authenticate_session(request, env);
   if (auth.error) return auth.error;
   let {claims} = auth;
 
@@ -1517,7 +1468,7 @@ export async function handleAchievements({request, env, now_ms = Date.now()}) {
       return json_response({error: validated.error}, 400);
     }
 
-    await upsert_user_local(
+    await upsert_user(
       env.TIME_TRIALS_DB,
       {
         user_id: claims.sub,
@@ -1547,7 +1498,7 @@ export async function handleAchievements({request, env, now_ms = Date.now()}) {
     if (request.method !== "GET") {
       return new Response("Method Not Allowed", {status: 405});
     }
-    await upsert_user_local(
+    await upsert_user(
       env.TIME_TRIALS_DB,
       {
         user_id: claims.sub,

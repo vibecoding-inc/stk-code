@@ -6,7 +6,19 @@
 //   - Type 2: APPLICATION_COMMAND (/timetrial, /daily, /daily-channel, /leaderboard, /achievements)
 //   - Type 3: MESSAGE_COMPONENT (tt:play:<challenge_id>, tt:daily_results:<day_key>, tt:dlb:..., tt:dlb_me:..., ach:tab:..., ach:share:...)
 
-import { verify_discord_signature } from "./discord-verify.mjs";
+import { verify_discord_signature } from "./lib/discord-verify.mjs";
+import { json_response } from "./lib/http.mjs";
+import {
+  DISCORD_API_BASE,
+  DAILY_BOT_REQUIRED_PERMS,
+  DAILY_BOT_PING_PERMS,
+  build_bot_invite_url,
+  build_bot_invite_components,
+  get_missing_daily_permissions,
+  has_mention_everyone_permission,
+  has_manage_channels_permission,
+  edit_message_via_webhook,
+} from "./lib/discord-api.mjs";
 import {
   autocomplete_tracks,
   get_track,
@@ -14,7 +26,9 @@ import {
   MIN_LAPS,
   MAX_LAPS,
   DEFAULT_DIFFICULTY,
-} from "./tracks.mjs";
+} from "./lib/tracks.mjs";
+import { upsert_user, ensure_scope_member } from "./db/users.mjs";
+import { query_verified_leaderboard } from "./db/member-verification.mjs";
 import {
   DAILY_TIMEZONE,
   generate_daily_challenge,
@@ -24,14 +38,10 @@ import {
   resolve_day_input,
 } from "./daily.mjs";
 import {
-  upsert_user,
-  ensure_scope_member,
   query_scope_leaderboard,
   query_daily_scope_leaderboard,
-  query_verified_leaderboard,
   is_daily_challenge,
   ensure_podium_image,
-  edit_message_via_webhook,
   build_challenge_embed,
   build_challenge_components,
 } from "./time-trials.mjs";
@@ -69,92 +79,6 @@ const RESPONSE_TYPE = {
 
 const PENDING_LAUNCH_TTL_MS = 3 * 60 * 1000; // 3 minutes for Activity iframe boot
 const INTERACTION_TOKEN_TTL_MS = 14 * 60 * 1000; // 14 min (Discord expires at 15 min)
-const DISCORD_API_BASE = "https://discord.com/api/v10";
-const PERM_ADMINISTRATOR = 0x8n;
-const PERM_MANAGE_CHANNELS = 0x10n;
-const PERM_VIEW_CHANNEL = 0x400n;
-const PERM_SEND_MESSAGES = 0x800n;
-const PERM_EMBED_LINKS = 0x4000n;
-const PERM_MENTION_EVERYONE = 0x20000n;
-export const DAILY_BOT_REQUIRED_PERMS =
-  PERM_VIEW_CHANNEL | PERM_SEND_MESSAGES | PERM_EMBED_LINKS; // 19456
-export const DAILY_BOT_PING_PERMS =
-  DAILY_BOT_REQUIRED_PERMS | PERM_MENTION_EVERYONE; // 150528
-
-export function build_bot_invite_url(
-  client_id,
-  guild_id = null,
-  permissions = DAILY_BOT_REQUIRED_PERMS
-) {
-  if (!client_id) return null;
-  let params = new URLSearchParams({
-    client_id: String(client_id),
-    permissions: String(permissions),
-    integration_type: "0",
-    scope: "bot applications.commands",
-  });
-  if (guild_id) {
-    params.set("guild_id", String(guild_id));
-    params.set("disable_guild_select", "true");
-  }
-  return `https://discord.com/oauth2/authorize?${params.toString()}`;
-}
-
-function build_bot_invite_components(invite_url, label = "Add SuperTuxKart Bot to Server") {
-  if (!invite_url) return undefined;
-  return [
-    {
-      type: 1, // ACTION_ROW
-      components: [
-        {
-          type: 2, // BUTTON
-          style: 5, // LINK
-          label,
-          url: invite_url,
-        },
-      ],
-    },
-  ];
-}
-
-function get_missing_daily_permissions(app_permissions_raw) {
-  if (app_permissions_raw === undefined || app_permissions_raw === null) return null;
-  try {
-    let bits = BigInt(String(app_permissions_raw));
-    if ((bits & PERM_ADMINISTRATOR) !== 0n) return [];
-    let missing = [];
-    if ((bits & PERM_VIEW_CHANNEL) === 0n) missing.push("View Channel");
-    if ((bits & PERM_SEND_MESSAGES) === 0n) missing.push("Send Messages");
-    if ((bits & PERM_EMBED_LINKS) === 0n) missing.push("Embed Links");
-    return missing;
-  }
-  catch {
-    return null;
-  }
-}
-
-function has_mention_everyone_permission(app_permissions_raw) {
-  if (app_permissions_raw === undefined || app_permissions_raw === null) return null;
-  try {
-    let bits = BigInt(String(app_permissions_raw));
-    return (bits & PERM_ADMINISTRATOR) !== 0n || (bits & PERM_MENTION_EVERYONE) !== 0n;
-  }
-  catch {
-    return null;
-  }
-}
-
-function has_manage_channels_permission(interaction) {
-  let raw = interaction && interaction.member && interaction.member.permissions;
-  if (raw === undefined || raw === null) return false;
-  try {
-    let bits = BigInt(String(raw));
-    return (bits & PERM_ADMINISTRATOR) !== 0n || (bits & PERM_MANAGE_CHANNELS) !== 0n;
-  }
-  catch {
-    return false;
-  }
-}
 
 async function resolve_podium_image_for_interaction({
   env,
@@ -228,13 +152,6 @@ async function resolve_podium_image_for_interaction({
   }
 
   return null;
-}
-
-function json_response(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {"Content-Type": "application/json"},
-  });
 }
 
 function get_interaction_user(interaction) {

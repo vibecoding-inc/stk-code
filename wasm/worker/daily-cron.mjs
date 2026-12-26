@@ -11,13 +11,15 @@ import {
 } from "./daily.mjs";
 import {
   query_daily_scope_leaderboard,
-  query_verified_leaderboard,
   ensure_podium_image,
   build_challenge_embed,
   build_challenge_components,
+} from "./time-trials.mjs";
+import { query_verified_leaderboard } from "./db/member-verification.mjs";
+import {
   edit_message_via_bot,
   send_message_via_bot,
-} from "./time-trials.mjs";
+} from "./lib/discord-api.mjs";
 import {
   DAILY_EPOCH_MONTH,
   query_daily_leaderboard_scope,

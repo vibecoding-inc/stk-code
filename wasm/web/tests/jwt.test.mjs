@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sign_jwt, verify_jwt } from "../../worker/jwt.mjs";
+import { sign_jwt, verify_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_SECRET = "super-secret-jwt-key-for-unit-tests-1234";
 

@@ -22,7 +22,7 @@ import {
   STANDARD_TRACKS,
   format_kart_name,
   format_track_name,
-} from "../../worker/tracks.mjs";
+} from "../../worker/lib/tracks.mjs";
 import {
   KART_NAMES as PODIUM_KART_NAMES,
   TRACK_NAMES as PODIUM_TRACK_NAMES,

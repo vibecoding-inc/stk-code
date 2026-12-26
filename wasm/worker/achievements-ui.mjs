@@ -12,7 +12,7 @@ import {
   KART_NAMES,
   STANDARD_TRACKS,
   format_kart_name,
-} from "./tracks.mjs";
+} from "./lib/tracks.mjs";
 
 const SORTED_OFFICIAL_TRACKS = [...STANDARD_TRACKS].sort((a, b) =>
   a.name.localeCompare(b.name)

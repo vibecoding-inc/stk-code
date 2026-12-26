@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { handleInteractions } from "../../worker/interactions.mjs";
 import {
-  handleInteractions,
   build_bot_invite_url,
   DAILY_BOT_PING_PERMS,
-} from "../../worker/interactions.mjs";
+} from "../../worker/lib/discord-api.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
 import { handleTimeTrials, compute_podium_hash } from "../../worker/time-trials.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
@@ -13,7 +13,7 @@ import {
   get_daily_window_ms,
   shift_day_key,
 } from "../../worker/daily.mjs";
-import { sign_jwt } from "../../worker/jwt.mjs";
+import { sign_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_JWT_SECRET = "daily-time-trials-test-secret-0123456789";
 

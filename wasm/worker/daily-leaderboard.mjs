@@ -11,7 +11,7 @@ import {
   get_vienna_day_key,
   shift_day_key,
 } from "./daily.mjs";
-import { format_kart_name } from "./tracks.mjs";
+import { format_kart_name } from "./lib/tracks.mjs";
 
 export const DAILY_EPOCH_MONTH = DAILY_EPOCH.slice(0, 7); // "2026-12"
 export const DAILY_POINTS_TABLE = [10, 6, 4, 3, 2, 1];
