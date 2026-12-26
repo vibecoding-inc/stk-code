@@ -26,7 +26,7 @@
 #endif
 
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
-#include <emscripten.h>
+#include "utils/wasm_bridge.hpp"
 #include <sstream>
 #endif
 
@@ -537,18 +537,7 @@ void RichPresence::update(bool force)
         << "}";
     std::string payload = oss.str();
 
-    EM_ASM({
-        if (globalThis.stkDiscordPresence &&
-            typeof globalThis.stkDiscordPresence.update === "function")
-        {
-            try
-            {
-                var data = JSON.parse(UTF8ToString($0));
-                globalThis.stkDiscordPresence.update(data, { force: Boolean($1) });
-            }
-            catch (e) {}
-        }
-    }, payload.c_str(), force ? 1 : 0);
+    WasmBridge::updateDiscordPresence(payload, force);
     return;
 #endif // __EMSCRIPTEN__ && !SERVER_ONLY
 #ifndef DISABLE_RPC

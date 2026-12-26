@@ -93,8 +93,8 @@
 #include <IrrlichtDevice.h>
 #include <ISceneManager.h>
 #if defined(__EMSCRIPTEN__) && !defined(SERVER_ONLY)
+#include "utils/wasm_bridge.hpp"
 #include <chrono>
-#include <emscripten.h>
 #endif
 
 World* World::m_world[PT_COUNT];
@@ -337,58 +337,27 @@ void World::init()
         const int total_load_ms =
             (int)std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - perf_load_start).count();
-        const std::string track_ident = RaceManager::get()->getTrackName();
-        const int total_karts = (int)m_karts.size();
-        const int in_mp = NetworkConfig::get()->isNetworking() ? 1 : 0;
         const Track::LoadTimings lt = track ? track->getLastLoadTimings()
                                             : Track::LoadTimings();
         const WasmTimeTrialBridge* tt = WasmTimeTrialBridge::get();
-        const int preload_textures = tt->getPreloadedTextureCount();
-        const int preload_meshes = tt->getPreloadedMeshCount();
-        const int preload_done = tt->isTrackPreloadDone() ? 1 : 0;
-        EM_ASM({
-            if (globalThis.stkPerfMonitor &&
-                typeof globalThis.stkPerfMonitor.recordTrackLoad === "function")
-            {
-                globalThis.stkPerfMonitor.recordTrackLoad({
-                    track_ident: UTF8ToString($0),
-                    track_load_ms: $1,
-                    model_load_ms: $2,
-                    karts_load_ms: $3,
-                    total_karts: $4,
-                    in_multiplayer: Boolean($5),
-                    materials_ms: $6,
-                    graph_ms: $7,
-                    main_mesh_ms: $8,
-                    physics_bvh_ms: $9,
-                    objects_ms: $10,
-                    sky_ms: $11,
-                    preload_textures: $12,
-                    preload_meshes: $13,
-                    preload_done: Boolean($14),
-                });
-            }
-            if (globalThis.stkRaceTransition &&
-                typeof globalThis.stkRaceTransition.hide === "function")
-            {
-                globalThis.stkRaceTransition.hide();
-            }
-        },
-        track_ident.c_str(),
-        total_load_ms,
-        perf_model_load_ms,
-        perf_karts_load_ms,
-        total_karts,
-        in_mp,
-        lt.materials_ms,
-        lt.graph_ms,
-        lt.main_mesh_ms,
-        lt.physics_bvh_ms,
-        lt.objects_ms,
-        lt.sky_ms,
-        preload_textures,
-        preload_meshes,
-        preload_done);
+        WasmBridge::TrackLoadReport report;
+        report.track_ident      = RaceManager::get()->getTrackName();
+        report.track_load_ms    = total_load_ms;
+        report.model_load_ms    = perf_model_load_ms;
+        report.karts_load_ms    = perf_karts_load_ms;
+        report.total_karts      = (int)m_karts.size();
+        report.in_multiplayer   = NetworkConfig::get()->isNetworking();
+        report.materials_ms     = lt.materials_ms;
+        report.graph_ms         = lt.graph_ms;
+        report.main_mesh_ms     = lt.main_mesh_ms;
+        report.physics_bvh_ms   = lt.physics_bvh_ms;
+        report.objects_ms       = lt.objects_ms;
+        report.sky_ms           = lt.sky_ms;
+        report.preload_textures = tt->getPreloadedTextureCount();
+        report.preload_meshes   = tt->getPreloadedMeshCount();
+        report.preload_done     = tt->isTrackPreloadDone();
+        WasmBridge::recordTrackLoad(report);
+        WasmBridge::hideRaceTransition();
     }
 #endif
 }   // init

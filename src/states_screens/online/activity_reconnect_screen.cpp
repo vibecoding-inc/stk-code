@@ -38,6 +38,7 @@
 #include "utils/string_utils.hpp"
 #include "utils/time.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -149,20 +150,7 @@ void ActivityReconnectScreen::logTelemetryError(const std::string& tag,
                                                 const std::string& message)
 {
     Log::error(tag.c_str(), "%s", message.c_str());
-#ifdef __EMSCRIPTEN__
-    std::string full = "[" + tag + "] " + message;
-    EM_ASM({
-        try {
-            var msg = UTF8ToString($0);
-            if (globalThis.telemetry && typeof globalThis.telemetry.record === "function") {
-                globalThis.telemetry.record({level: "error", source: "error", message: msg});
-                if (typeof globalThis.telemetry.flush === "function") {
-                    globalThis.telemetry.flush();
-                }
-            }
-        } catch (_) {}
-    }, full.c_str());
-#endif
+    WasmBridge::recordTelemetryError("[" + tag + "] " + message);
 }   // logTelemetryError
 
 // ----------------------------------------------------------------------------
@@ -171,29 +159,7 @@ void ActivityReconnectScreen::logDisconnectTelemetry(const irr::core::stringw& r
                                                      bool auto_reconnect)
 {
     std::string reason_utf8 = StringUtils::wideToUtf8(reason);
-    std::string ws_state = "null";
-#ifdef __EMSCRIPTEN__
-    char* raw = (char*)EM_ASM_PTR({
-        try {
-            if (!globalThis.stkLanBridge || typeof globalThis.stkLanBridge.getState !== "function")
-                return 0;
-            var s = JSON.stringify(globalThis.stkLanBridge.getState());
-            var bytes = new TextEncoder().encode(s);
-            var ptr = _malloc(bytes.length + 1);
-            if (!ptr) return 0;
-            HEAPU8.set(bytes, ptr);
-            HEAPU8[ptr + bytes.length] = 0;
-            return ptr;
-        } catch (_) {
-            return 0;
-        }
-    });
-    if (raw)
-    {
-        ws_state = std::string(raw);
-        std::free(raw);
-    }
-#endif
+    std::string ws_state = WasmBridge::getLanBridgeStateJson();
     std::ostringstream oss;
     oss << "{"
         << "\"event\":\"server_disconnected\","
@@ -386,13 +352,7 @@ void ActivityReconnectScreen::startReconnectAttempt()
     updateStatusLabel();
 
 #ifdef __EMSCRIPTEN__
-    EM_ASM({
-        if (typeof globalThis.stkReconnectLanBridge === "function") {
-            globalThis.stkReconnectLanBridge($0);
-        } else if (typeof Module !== "undefined" && typeof Module._stk_reconnect_on_done === "function") {
-            Module._stk_reconnect_on_done($0, 0, 0);
-        }
-    }, m_active_req_id);
+    WasmBridge::requestLanReconnect(m_active_req_id);
 #else
     onJsReconnectDone(m_active_req_id, false, "Reconnect is only supported in Discord Activity WASM.");
 #endif
@@ -521,11 +481,7 @@ void ActivityReconnectScreen::eventCallback(Widget* widget,
     else if (name == "reload")
     {
         logTelemetryError("activity-reload", "User clicked Reload Activity button.");
-#ifdef __EMSCRIPTEN__
-        EM_ASM({
-            window.location.reload();
-        });
-#endif
+        WasmBridge::reloadPage();
     }
 }   // eventCallback
 

@@ -51,6 +51,7 @@
 #include "karts/controller/controller.hpp"
 #include "network/stk_peer.hpp"
 #include "states_screens/dialogs/race_paused_dialog.hpp"
+#include "utils/wasm_bridge.hpp"
 #include <emscripten.h>
 #endif
 #include "online/request_manager.hpp"
@@ -958,44 +959,23 @@ void MainLoop::run()
                 if (frame_cpu_ms >= 100.0)
                 {
                     const auto& wt = irr_driver->getWasmFrameTiming();
-                    EM_ASM({
-                        if (globalThis.stkPerfMonitor &&
-                            typeof globalThis.stkPerfMonitor.recordEngineSpike === "function")
-                        {
-                            globalThis.stkPerfMonitor.recordEngineSpike({
-                                cpu_ms: $0,
-                                render_ms: $1,
-                                resize_ms: $2,
-                                begin_scene_ms: $3,
-                                draw_all_ms: $4,
-                                race_gui_ms: $5,
-                                gui_ms: $6,
-                                end_scene_ms: $7,
-                                input_gui_ms: $8,
-                                sfx_ms: $9,
-                                physics_ms: $10,
-                                physics_steps: $11,
-                                device_run_ms: $12,
-                                did_resize: $13 !== 0,
-                                in_pip: $14 !== 0,
-                            });
-                        }
-                    },
-                    frame_cpu_ms,
-                    frame_render_ms,
-                    wt.resize_ms,
-                    wt.begin_scene_ms,
-                    wt.draw_all_ms,
-                    wt.race_gui_ms,
-                    wt.gui_ms,
-                    wt.end_scene_ms,
-                    frame_input_gui_ms,
-                    frame_sfx_ms,
-                    frame_physics_ms,
-                    executed_steps,
-                    frame_device_run_ms,
-                    wt.did_resize ? 1 : 0,
-                    g_wasm_pip_active ? 1 : 0);
+                    WasmBridge::EngineSpikeReport spike;
+                    spike.cpu_ms        = frame_cpu_ms;
+                    spike.render_ms     = frame_render_ms;
+                    spike.resize_ms     = wt.resize_ms;
+                    spike.begin_scene_ms = wt.begin_scene_ms;
+                    spike.draw_all_ms   = wt.draw_all_ms;
+                    spike.race_gui_ms   = wt.race_gui_ms;
+                    spike.gui_ms        = wt.gui_ms;
+                    spike.end_scene_ms  = wt.end_scene_ms;
+                    spike.input_gui_ms  = frame_input_gui_ms;
+                    spike.sfx_ms        = frame_sfx_ms;
+                    spike.physics_ms    = frame_physics_ms;
+                    spike.physics_steps = executed_steps;
+                    spike.device_run_ms = frame_device_run_ms;
+                    spike.did_resize    = wt.did_resize;
+                    spike.in_pip        = g_wasm_pip_active;
+                    WasmBridge::recordEngineSpike(spike);
                 }
 
                 if (convertToTime(frame_end, m_perf_last_push) >= 1000.0)
@@ -1019,36 +999,19 @@ void MainLoop::run()
                         }
                     }
 
-                    EM_ASM({
-                        if (globalThis.stkPerfMonitor &&
-                            typeof globalThis.stkPerfMonitor.recordEngineSample === "function")
-                        {
-                            globalThis.stkPerfMonitor.recordEngineSample({
-                                frames: $0,
-                                cpu_ms_sum: $1,
-                                cpu_ms_max: $2,
-                                render_ms_sum: $3,
-                                render_ms_max: $4,
-                                physics_ms_sum: $5,
-                                physics_steps_sum: $6,
-                                physics_steps_max: $7,
-                                enet_rtt_ms: $8,
-                                enet_rtt_var_ms: $9,
-                                enet_packet_loss_pct: $10,
-                            });
-                        }
-                    },
-                    (int)m_perf_frames,
-                    m_perf_cpu_ms_sum,
-                    m_perf_cpu_ms_max,
-                    m_perf_render_ms_sum,
-                    m_perf_render_ms_max,
-                    m_perf_physics_ms_sum,
-                    (int)m_perf_steps_sum,
-                    m_perf_steps_max,
-                    enet_rtt_ms,
-                    enet_rtt_var_ms,
-                    enet_packet_loss_pct);
+                    WasmBridge::EngineSampleReport sample;
+                    sample.frames               = (int)m_perf_frames;
+                    sample.cpu_ms_sum           = m_perf_cpu_ms_sum;
+                    sample.cpu_ms_max           = m_perf_cpu_ms_max;
+                    sample.render_ms_sum        = m_perf_render_ms_sum;
+                    sample.render_ms_max        = m_perf_render_ms_max;
+                    sample.physics_ms_sum       = m_perf_physics_ms_sum;
+                    sample.physics_steps_sum    = (int)m_perf_steps_sum;
+                    sample.physics_steps_max    = m_perf_steps_max;
+                    sample.enet_rtt_ms          = enet_rtt_ms;
+                    sample.enet_rtt_var_ms      = enet_rtt_var_ms;
+                    sample.enet_packet_loss_pct = enet_packet_loss_pct;
+                    WasmBridge::recordEngineSample(sample);
 
                     m_perf_last_push      = frame_end;
                     m_perf_frames         = 0;

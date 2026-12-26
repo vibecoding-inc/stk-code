@@ -26,15 +26,12 @@
 #include "race/race_manager.hpp"
 #include "tracks/track.hpp"
 #include "tracks/track_manager.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 namespace
 {
@@ -322,12 +319,6 @@ void WasmAchievementsBridge::reportFinishedRace(World* world)
 
     std::string payload = json.str();
 
-    EM_ASM({
-        if (globalThis.stkAchievements &&
-            typeof globalThis.stkAchievements.reportRace === "function")
-        {
-            globalThis.stkAchievements.reportRace(UTF8ToString($0));
-        }
-    }, payload.c_str());
+    WasmBridge::reportFinishedRace(payload);
 #endif
 }   // reportFinishedRace

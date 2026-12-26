@@ -59,13 +59,10 @@
 #include "tracks/track.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <IGUIEnvironment.h>
 #include <IGUIStaticText.h>
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 using namespace Online;
 using namespace GUIEngine;
@@ -73,15 +70,7 @@ using namespace GUIEngine;
 // ----------------------------------------------------------------------------
 static bool canOpenDiscordInviteDialog()
 {
-#ifdef __EMSCRIPTEN__
-    return EM_ASM_INT({
-        return (globalThis.stkDiscordInvite &&
-                typeof globalThis.stkDiscordInvite.isAvailable === "function" &&
-                globalThis.stkDiscordInvite.isAvailable()) ? 1 : 0;
-    }) != 0;
-#else
-    return false;
-#endif
+    return WasmBridge::isDiscordInviteAvailable();
 }   // canOpenDiscordInviteDialog
 
 /** This is the lobby screen that is shown on all clients, but not on the
@@ -928,15 +917,7 @@ void NetworkingLobby::eventCallback(Widget* widget, const std::string& name,
     }
     else if (name == m_invite_button->m_properties[PROP_ID])
     {
-#ifdef __EMSCRIPTEN__
-        EM_ASM({
-            if (globalThis.stkDiscordInvite &&
-                typeof globalThis.stkDiscordInvite.open === "function")
-            {
-                globalThis.stkDiscordInvite.open();
-            }
-        });
-#endif
+        WasmBridge::openDiscordInviteDialog();
     }
     else if (name == m_start_button->m_properties[PROP_ID])
     {

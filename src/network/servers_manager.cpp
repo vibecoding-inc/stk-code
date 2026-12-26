@@ -32,10 +32,7 @@
 #include "online/request_manager.hpp"
 #include "utils/translation.hpp"
 #include "utils/time.hpp"
-
-#ifdef __EMSCRIPTEN__
-#  include <emscripten.h>
-#endif
+#include "utils/wasm_bridge.hpp"
 
 #include <assert.h>
 #include <functional>
@@ -232,12 +229,7 @@ std::shared_ptr<ServerList> ServersManager::getLANRefreshRequest() const
             // In single-threaded WASM (Discord Activity), avoid blocking 1s
             // UDP broadcast loops and expose the virtual Discord Activity LAN
             // room directly when the WebSocket LAN bridge is configured.
-            int bridge_ready = EM_ASM_INT({
-                return (globalThis.stkLanBridge &&
-                        typeof globalThis.stkLanBridge.isAvailable === "function" &&
-                        globalThis.stkLanBridge.isAvailable()) ? 1 : 0;
-            });
-            if (bridge_ready)
+            if (WasmBridge::isLanBridgeAvailable())
             {
                 auto server = std::make_shared<Server>(
                     /*server_id*/0,
@@ -362,12 +354,7 @@ std::shared_ptr<ServerList> ServersManager::getLANRefreshRequest() const
 #ifdef __EMSCRIPTEN__
     // RequestManager drops queued requests on single-threaded Emscripten, so
     // populate the virtual Discord Activity LAN room synchronously here.
-    int bridge_ready = EM_ASM_INT({
-        return (globalThis.stkLanBridge &&
-                typeof globalThis.stkLanBridge.isAvailable === "function" &&
-                globalThis.stkLanBridge.isAvailable()) ? 1 : 0;
-    });
-    if (bridge_ready)
+    if (WasmBridge::isLanBridgeAvailable())
     {
         auto server = std::make_shared<Server>(
             /*server_id*/0,

@@ -51,6 +51,8 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "utils/wasm_bridge.hpp"
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -335,23 +337,9 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
 void WasmTimeTrialBridge::initFromJS()
 {
 #ifdef __EMSCRIPTEN__
-    char* raw = (char*)EM_ASM_PTR({
-        if (!globalThis.stkTimeTrials ||
-            typeof globalThis.stkTimeTrials.getPreparedChallengeJson !== "function")
-            return 0;
-        var s = globalThis.stkTimeTrials.getPreparedChallengeJson();
-        if (!s) return 0;
-        var bytes = new TextEncoder().encode(s);
-        var ptr = _malloc(bytes.length + 1);
-        if (!ptr) return 0;
-        HEAPU8.set(bytes, ptr);
-        HEAPU8[ptr + bytes.length] = 0;
-        return ptr;
-    });
-    if (raw)
+    std::string json = WasmBridge::getPreparedTimeTrialJson();
+    if (!json.empty())
     {
-        std::string json(raw);
-        std::free(raw);
         parsePreparedJson(json);
     }
 #endif
@@ -589,14 +577,8 @@ void WasmTimeTrialBridge::submitCompletedRun(const std::string& replay_full_path
     uint32_t req_id = m_next_req_id++;
     m_pending_submit_req_id = req_id;
 
-    EM_ASM({
-        if (globalThis.stkTimeTrials &&
-            typeof globalThis.stkTimeTrials.requestSubmitRun === "function")
-        {
-            var meta = UTF8ToString($1);
-            globalThis.stkTimeTrials.requestSubmitRun($0, meta, $2, $3);
-        }
-    }, req_id, meta_str.c_str(), bytes.data(), (int)nread);
+    WasmBridge::requestSubmitTimeTrialRun(req_id, meta_str,
+                                          bytes.data(), (int)nread);
 #else
     (void)replay_full_path;
     (void)kart_ident;
@@ -625,18 +607,7 @@ void WasmTimeTrialBridge::requestGhostRefresh(PendingRefreshAction action)
                           ? _("Loading best replay...")
                           : _("Loading latest ghosts..."));
 
-    EM_ASM({
-        if (globalThis.stkTimeTrials &&
-            typeof globalThis.stkTimeTrials.requestRefreshGhosts === "function")
-        {
-            var cid = UTF8ToString($1);
-            globalThis.stkTimeTrials.requestRefreshGhosts($0, cid);
-        }
-        else if (typeof _stk_tt_on_ghosts_ready === "function")
-        {
-            _stk_tt_on_ghosts_ready($0, 0, 0);
-        }
-    }, req_id, m_challenge_id.c_str());
+    WasmBridge::requestRefreshTimeTrialGhosts(req_id, m_challenge_id);
 #else
     if (action == REFRESH_WATCH_BEST)
     {
