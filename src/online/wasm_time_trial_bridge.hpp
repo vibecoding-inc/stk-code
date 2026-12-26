@@ -19,15 +19,11 @@
 #ifndef HEADER_WASM_TIME_TRIAL_BRIDGE_HPP
 #define HEADER_WASM_TIME_TRIAL_BRIDGE_HPP
 
+#include "tracks/track_preloader.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
-
-namespace irr
-{
-    namespace scene { class IMesh; }
-    namespace video { class ITexture; }
-}
 
 /**
  * Native C++ <-> JS bridge for Discord Activity Time Trial challenges.
@@ -80,18 +76,7 @@ private:
         REFRESH_WATCH_BEST,
     };
     PendingRefreshAction     m_pending_refresh_action;
-
-    bool                               m_preload_initialized;
-    bool                               m_preload_done;
-    std::string                        m_preload_track_root;
-    std::string                        m_preload_track_ident;
-    std::vector<std::string>           m_preload_texture_queue;
-    size_t                             m_preload_texture_idx;
-    std::vector<std::string>           m_preload_mesh_queue;
-    size_t                             m_preload_mesh_idx;
-    std::vector<irr::video::ITexture*> m_preloaded_textures;
-    std::vector<irr::scene::IMesh*>    m_preloaded_meshes;
-    double                             m_preload_total_ms;
+    TrackPreloader           m_track_preloader;
 
     WasmTimeTrialBridge();
 
@@ -160,9 +145,9 @@ public:
     /** Preloads a time-budgeted slice of track textures and meshes per frame. */
     void stepTrackPreload(double budget_ms = 6.0);
 
-    int getPreloadedTextureCount() const { return (int)m_preloaded_textures.size(); }
-    int getPreloadedMeshCount() const { return (int)m_preloaded_meshes.size(); }
-    bool isTrackPreloadDone() const { return m_preload_done; }
+    int getPreloadedTextureCount() const { return m_track_preloader.getPreloadedTextureCount(); }
+    int getPreloadedMeshCount() const { return m_track_preloader.getPreloadedMeshCount(); }
+    bool isTrackPreloadDone() const { return m_track_preloader.isDone(); }
 
     /** Internal callbacks invoked from JS via EMSCRIPTEN_KEEPALIVE entrypoints. */
     void onGhostsReady(uint32_t req_id, int http_status, const std::string& json);
