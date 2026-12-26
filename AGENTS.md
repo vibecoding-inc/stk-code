@@ -50,17 +50,22 @@ This repository is a fork of **SuperTuxKart** (branch `wasm`, originally based o
 6. **Cloudflare Workers Static Assets 25 MiB per-file limit:**
    - Asset tarballs are split into 20 MB chunks. Keep an eye on `supertuxkart.wasm` (~15 MiB) so it stays under 25 MiB.
 
+7. **Centralized C++ ↔ JS interop & fail-fast Emscripten JS patching:**
+   - All C++ → JS `EM_ASM*` calls in `src/` live exclusively in `src/utils/wasm_bridge.{hpp,cpp}` and talk to the unified `globalThis.stkRuntime` namespace (with fallbacks to legacy `globalThis.stk*` properties). Do not scatter new `EM_ASM*` blocks across UI, gameplay, or online files (`lib/enet/unix.c` and `EMSCRIPTEN_KEEPALIVE` entrypoints are the only other Emscripten interop boundaries).
+   - Reuse `src/utils/simple_json.{hpp,cpp}` (`SimpleJson::escape` / `extract*`) instead of adding local JSON helpers.
+   - `wasm/patch_js.py` applies `wasm/fragments/` in deterministic sorted order and fails fast on unmatched regexes or unknown modes.
+
 ---
 
 ## Telemetry & Observability (High Priority During Development)
 
 Rich, fail-open telemetry is essential for debugging Discord Activity sessions that cannot be easily inspected locally:
 
-- **Client collector (`wasm/web/telemetry.js`, wired in `index.html` + `script.js`):**
+- **Client collector (`wasm/web/telemetry.js`, wired in `index.html` + `wasm/web/launcher/diagnostics.js`):**
   - Captures early window errors, `Module.print`/`printErr`/`onAbort`, `console.*`, `window.onerror`, `unhandledrejection`, `webglcontextcreationerror`, `webglcontextlost`/`restored`, and a 20 s startup watchdog if `globalThis.ready` stalls.
   - Emits an immediate `[env]` diagnostic snapshot on load (Discord iframe detection, `crossOriginIsolated`, `SharedArrayBuffer`, CPU/RAM/viewport/DPR, offscreen WebGL2/renderer probe, storage quota, `is_mobile`, `recommended_quality`) and `[lifecycle]` timing events across startup, asset download/cache/unpack, and engine launch.
   - Fatal errors and aborts flush **immediately** via `navigator.sendBeacon` (fallback `fetch(..., {keepalive: true})`). Everything is fail-open and must never break game startup.
-- **Ingest route (`wasm/worker/telemetry.mjs` at `POST /api/telemetry`):**
+- **Ingest route (`wasm/worker/routes/telemetry.mjs` at `POST /api/telemetry`):**
   - Validates/clamps batches and writes to Cloudflare **Analytics Engine** (`stk_wasm_telemetry`, binding `TELEMETRY`) and **Workers Logs** (`observability.enabled: true`).
   - Tail live sessions from `wasm/`: `npx wrangler tail`.
 
@@ -68,15 +73,30 @@ Rich, fail-open telemetry is essential for debugging Discord Activity sessions t
 
 ## Repository Map (WASM / Discord Activity Parts)
 
-- `wasm/web/index.html` — Pre-load `Module` telemetry hooks + SuperTuxKart-styled responsive launcher UI (large clickable Low/Medium/High quality buttons, animated progress bar, credits).
-- `wasm/web/script.js` — Runtime bootstrap, IndexedDB asset caching (auto-versioned via `/game/data_version.txt`), IDBFS `/home` persistence, smart quality pre-selection (`recommend_quality()`), Discord OAuth init, and lifecycle telemetry.
-- `wasm/web/telemetry.js` — Client telemetry collector, `collect_environment_diagnostics()`, and `recommend_quality()`.
-- `wasm/web/discord-activity.js` — Discord Embedded App SDK OAuth2 flow (`frame_id` detection → `authorize` → `POST /api/token` → `authenticate`).
-- `wasm/web/tests/*.test.mjs` — Node built-in test runner (`node --test`) unit tests for Discord auth, token handler, telemetry collector, and telemetry ingest handler.
-- `wasm/worker/index.mjs`, `token.mjs`, `telemetry.mjs` — Cloudflare Worker entry point and API routes.
-- `wasm/wrangler.jsonc` — Cloudflare Workers config (Static Assets `./web`, Analytics Engine, Observability).
-- `wasm/docker/Dockerfile`, `pipeline.sh`, `build.sh` — Reproducible build-time-only Emscripten `3.1.64` + asset-packing container used locally and in CI.
-- `.github/workflows/wasm.yml` — CI/CD workflow (tests, multi-layer caching, conditional Docker build, Cloudflare Workers deploy).
+- **Frontend launcher (`wasm/web/`):**
+  - `index.html`, `launcher.css` — Pre-load `Module` telemetry hooks + responsive SuperTuxKart-styled launcher shell (quality picker, progress bar, PiP/transition overlays, credits).
+  - `script.js` — Thin bootstrap entrypoint wiring the modular launcher controllers under `wasm/web/launcher/`:
+    - `store.js` (state & selectors), `view.js` (DOM rendering & modals), `diagnostics.js` (telemetry & motion-sensor probe), `idb-cache.js` (IndexedDB split-asset caching & IDBFS `/home` sync), `popout-tracker.js` (Discord pop-out resume), `race-transition.js` (loading/PiP transitions), `discord-boot.js` (Discord SDK auth, launch context, LAN bridge), `prepare-launch.js` (pre-download & WASM launch lifecycle), `runtime-bridges.js` (Emscripten loader & `globalThis.stkRuntime` facade).
+  - Feature bridges: `discord-activity.js`, `discord-profile.js`, `discord-avatars.js`, `discord-presence.js`, `discord-share.js`, `lan-bridge.js`, `time-trials.js`, `achievements.js`, `telemetry.js`, `perf-telemetry.js`, `viewport.js`, `motion-sensors.js`, `keyboard-layout.js`, `asset-loader.js`.
+  - `tests/*.test.mjs` — Node built-in test runner (`node --test`) unit tests covering the Worker, launcher modules, Discord auth/avatars, Time Trials, Daily challenges, achievements, telemetry, viewport, and `patch_js.py`.
+- **Cloudflare Worker (`wasm/worker/`):**
+  - `index.mjs` — HTTP router & scheduled cron dispatcher (`wasm/wrangler.jsonc` configures Static Assets `./web`, D1, R2, Analytics Engine, and Observability).
+  - `lib/` — Shared utilities (`http.mjs`, `jwt.mjs`, `auth.mjs`, `discord-api.mjs`, `discord-verify.mjs`, `tracks.mjs`).
+  - `db/` — Shared D1 helpers (`users.mjs`, `member-verification.mjs`).
+  - `domains/` — Domain logic organized by feature: `achievements/` (`catalog`, `store`, `stats`, `recorders`, `ui`), `daily/` (`schedule`, `leaderboard-db`, `leaderboard-stats`, `leaderboard-ui`), `time-trials/` (`queries`, `podium`, `notifications`, `ui`).
+  - `interactions/` — Discord slash command & button router (`router.mjs`, `helpers.mjs`, `commands/*.mjs`, `components/*.mjs`).
+  - `routes/` & `jobs/` — HTTP API endpoints (`token`, `telemetry`, `time-trials`, `achievements`, `matches`, `share-attachment`) and cron handler (`daily-cron.mjs`).
+- **C++ WASM / Discord Activity layer (`src/`):**
+  - `src/utils/wasm_bridge.{hpp,cpp}` — Centralized typed C++ → JS `EM_ASM*` facade talking to `globalThis.stkRuntime`.
+  - `src/utils/simple_json.{hpp,cpp}` — Zero-dependency RFC-8259 JSON escaping & flat payload extractors shared across WASM and headless server code.
+  - `src/tracks/track_preloader.{hpp,cpp}` — Frame-budgeted incremental texture & `.spm` mesh preloader.
+  - `src/online/wasm_time_trial_bridge.{hpp,cpp}` — Time Trial / Daily challenge coordinator, `GhostParticipant` replay loading, submission, and `EMSCRIPTEN_KEEPALIVE` callbacks.
+  - `src/online/wasm_achievements_bridge.{hpp,cpp}`, `src/graphics/discord_avatar_manager.{hpp,cpp}`, `src/states_screens/online/activity_reconnect_screen.{hpp,cpp}`.
+- **Build, packaging & services (`wasm/` & `.github/`):**
+  - `wasm/docker/Dockerfile`, `pipeline.sh`, `build.sh`, `build_deps.sh`, `patch_js.py`, `fragments/` — Pinned Emscripten `3.1.64` build & fail-fast post-link patching.
+  - `wasm/pack_assets.sh`, `wasm/split_pack_data.py`, `wasm/pack_gui_overlay.sh`, `wasm/extract_presence_assets.sh` — Split core + per-track asset bundles and lightweight GUI overlay.
+  - `wasm/gateway/` (Rust WebSocket ↔ ENet/UDP multiplayer gateway) and `wasm/podium-renderer/` (podium image renderer).
+  - `.github/workflows/wasm.yml` — CI/CD workflow (JS/Worker tests, multi-layer caching, conditional Docker build, Cloudflare Workers deploy).
 
 ---
 
@@ -87,11 +107,10 @@ Rich, fail-open telemetry is essential for debugging Discord Activity sessions t
 
 ---
 
-## Current Status & Next Milestones
+## Current Status & Focus Areas
 
-- **Working:** Single-threaded WASM build (no `SharedArrayBuffer`), standalone browser playback, fixed `.spm`/`.b3d` model textures (`hexdump`), Discord OAuth2 login, telemetry pipeline, STK-styled launcher with device-aware quality pre-selection, fast cached CI/CD.
-- **Next milestones:**
-  1. End-to-end playtest inside Discord Activities (desktop, web, mobile) and verify canvas sizing/resize behavior from Discord's initial small iframe viewport.
-  2. Pass authenticated Discord username (`discordAuth.user`) into SuperTuxKart's player profile in IDBFS before `run()`.
-  3. Reduce startup download size & peak memory usage (`INITIAL_MEMORY=768MB` + tarball decompression/extraction).
-  4. Design and implement Discord Activity multiplayer (WebSocket proxy + STK server room mapped to Discord's Activity `instance_id`).
+- **Working:** Single-threaded WASM build (no `SharedArrayBuffer`), Discord OAuth2 + profile/avatar provisioning, split core + per-track IndexedDB asset caching + lightweight `.stkgui` overlay, Time Trials & Daily challenges with ghost replays and podium rendering, achievements & leaderboards, Discord Activity multiplayer over WebSocket LAN bridge + Rust gateway, rich telemetry & perf observability, modular Worker/launcher/C++ bridge architecture, and cached CI/CD.
+- **Ongoing focus areas:**
+  1. End-to-end playtesting & stability across Discord desktop, web, and mobile clients (viewport/PiP sizing, reconnect recovery, touch/motion controls).
+  2. Startup latency, bundle size, and WASM memory footprint optimization.
+  3. Keeping `.stkgui` screens/dialogs native and cohesive inside the Discord Activity viewport.
