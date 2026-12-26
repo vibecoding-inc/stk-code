@@ -26,33 +26,15 @@
 #include "input/input_manager.hpp"
 #include "input/multitouch_device.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <IrrlichtDevice.h>
 #include <IGUIEnvironment.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 using namespace GUIEngine;
 using namespace irr;
 using namespace irr::core;
 using namespace irr::gui;
-
-namespace
-{
-void saveControlModeToBrowserStorage(int mode)
-{
-#ifdef __EMSCRIPTEN__
-    EM_ASM({
-        if (globalThis.stkMotionSensors &&
-            typeof globalThis.stkMotionSensors.setSavedControlMode === "function")
-            globalThis.stkMotionSensors.setSavedControlMode($0);
-    }, mode);
-#else
-    (void)mode;
-#endif
-}
-}   // namespace
 
 // -----------------------------------------------------------------------------
 
@@ -134,7 +116,7 @@ GUIEngine::EventPropagation InitAndroidDialog::processEvent(
             UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
         }
         
-        saveControlModeToBrowserStorage(UserConfigParams::m_multitouch_controls);
+        WasmBridge::setSavedControlMode(UserConfigParams::m_multitouch_controls);
         user_config->saveConfig();
         
         ModalDialog::dismiss();
@@ -168,7 +150,7 @@ void InitAndroidDialog::updateValues()
 bool InitAndroidDialog::onEscapePressed()
 {
     UserConfigParams::m_multitouch_controls = MULTITOUCH_CONTROLS_STEERING_WHEEL;
-    saveControlModeToBrowserStorage(UserConfigParams::m_multitouch_controls);
+    WasmBridge::setSavedControlMode(UserConfigParams::m_multitouch_controls);
     user_config->saveConfig();
     ModalDialog::dismiss();
     return true;

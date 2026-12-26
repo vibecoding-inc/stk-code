@@ -169,6 +169,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
+#include "utils/wasm_bridge.hpp"
 
 #ifdef __SWITCH__
 extern "C" {
@@ -1924,12 +1925,7 @@ void initRest()
 #ifdef __EMSCRIPTEN__
     if (device->supportsTouchDevice())
     {
-        int saved_mode = EM_ASM_INT({
-            if (!globalThis.stkMotionSensors ||
-                typeof globalThis.stkMotionSensors.getSavedControlMode !== "function")
-                return 0;
-            return globalThis.stkMotionSensors.getSavedControlMode() | 0;
-        });
+        int saved_mode = WasmBridge::getSavedControlMode();
         bool gyro_available = device->isGyroscopeAvailable() &&
             device->isAccelerometerAvailable();
 
@@ -1971,12 +1967,7 @@ void initRest()
 #ifdef __EMSCRIPTEN__
     if (!device->supportsTouchDevice())
     {
-        int saved_layout = EM_ASM_INT({
-            if (!globalThis.stkKeyboardLayout ||
-                typeof globalThis.stkKeyboardLayout.getSavedLayout !== "function")
-                return 0;
-            return globalThis.stkKeyboardLayout.getSavedLayout() | 0;
-        });
+        int saved_layout = WasmBridge::getSavedKeyboardLayout();
         if (saved_layout == KEYBOARD_LAYOUT_DEFAULT ||
             saved_layout == KEYBOARD_LAYOUT_WASD)
         {

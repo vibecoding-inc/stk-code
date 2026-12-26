@@ -50,9 +50,7 @@ static std::vector<UserConfigParam*> all_params;
 #include <string>
 #include <vector>
 
-#if defined(__EMSCRIPTEN__)
-#include <emscripten.h>
-#endif
+#include "utils/wasm_bridge.hpp"
 
 const int UserConfig::m_current_config_version = 8;
 
@@ -754,11 +752,7 @@ void UserConfig::saveConfig()
         file_manager->removeFile(filename);
         FileUtils::renameU8Path(filename + "new", filename);
 
-#ifdef __EMSCRIPTEN__
-        EM_ASM(
-            globalThis.sync_idbfs();
-        );
-#endif
+        WasmBridge::syncIdbfs();
     }
     catch (std::runtime_error& e)
     {

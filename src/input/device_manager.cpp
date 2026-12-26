@@ -34,11 +34,9 @@
 #include "utils/log.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <IrrlichtDevice.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 #define INPUT_MODE_DEBUG 0
 
@@ -590,9 +588,7 @@ void DeviceManager::save()
         configfile.close();
         file_manager->removeFile(filepath);
         FileUtils::renameU8Path(filepath + "new", filepath);
-#ifdef __EMSCRIPTEN__
-        EM_ASM(if (typeof sync_idbfs === "function") sync_idbfs(););
-#endif
+        WasmBridge::syncIdbfs();
     }
     catch (std::exception& e)
     {

@@ -55,11 +55,9 @@
 #include "states_screens/state_manager.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <IrrlichtDevice.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 using namespace GUIEngine;
 using namespace irr::core;
@@ -208,13 +206,7 @@ RacePausedDialog::~RacePausedDialog()
     if (m_touch_controls != UserConfigParams::m_multitouch_controls)
     {
         UserConfigParams::m_multitouch_controls = m_touch_controls;
-#ifdef __EMSCRIPTEN__
-        EM_ASM({
-            if (globalThis.stkMotionSensors &&
-                typeof globalThis.stkMotionSensors.setSavedControlMode === "function")
-                globalThis.stkMotionSensors.setSavedControlMode($0);
-        }, (int)m_touch_controls);
-#endif
+        WasmBridge::setSavedControlMode((int)m_touch_controls);
         
         if (World::getWorld() && World::getWorld()->getRaceGUI())
         {
@@ -232,13 +224,7 @@ RacePausedDialog::~RacePausedDialog()
         {
             dm->applyKeyboardLayoutPreset((KeyboardLayoutPreset)m_keyboard_layout);
         }
-#ifdef __EMSCRIPTEN__
-        EM_ASM({
-            if (globalThis.stkKeyboardLayout &&
-                typeof globalThis.stkKeyboardLayout.setSavedLayout === "function")
-                globalThis.stkKeyboardLayout.setSavedLayout($0);
-        }, (int)m_keyboard_layout);
-#endif
+        WasmBridge::setSavedKeyboardLayout((int)m_keyboard_layout);
     }
 }   // ~RacePausedDialog
 

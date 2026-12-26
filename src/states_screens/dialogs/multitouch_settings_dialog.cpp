@@ -27,12 +27,10 @@
 #include "modes/world.hpp"
 #include "states_screens/race_gui_multitouch.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <IrrlichtDevice.h>
 #include <IGUIEnvironment.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 using namespace GUIEngine;
 using namespace irr;
@@ -163,18 +161,12 @@ GUIEngine::EventPropagation MultitouchSettingsDialog::processEvent(
         }
 
         user_config->saveConfig();
-#ifdef __EMSCRIPTEN__
         if (UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_ARCADE ||
             UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_STEERING_WHEEL ||
             UserConfigParams::m_multitouch_controls == MULTITOUCH_CONTROLS_GYROSCOPE)
         {
-            EM_ASM({
-                if (globalThis.stkMotionSensors &&
-                    typeof globalThis.stkMotionSensors.setSavedControlMode === "function")
-                    globalThis.stkMotionSensors.setSavedControlMode($0);
-            }, (int)UserConfigParams::m_multitouch_controls);
+            WasmBridge::setSavedControlMode((int)UserConfigParams::m_multitouch_controls);
         }
-#endif
 
         ModalDialog::dismiss();
         return GUIEngine::EVENT_BLOCK;

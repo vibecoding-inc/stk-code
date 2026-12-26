@@ -24,6 +24,7 @@
 #include "utils/log.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -73,15 +74,7 @@ DiscordAvatarManager* DiscordAvatarManager::get()
 // ----------------------------------------------------------------------------
 void DiscordAvatarManager::syncParticipantsFromJS()
 {
-#ifdef __EMSCRIPTEN__
-    EM_ASM({
-        if (globalThis.stkDiscordParticipants &&
-            typeof globalThis.stkDiscordParticipants.flushToWasm === "function")
-        {
-            globalThis.stkDiscordParticipants.flushToWasm();
-        }
-    });
-#endif
+    WasmBridge::syncDiscordParticipants();
 }   // syncParticipantsFromJS
 
 // ----------------------------------------------------------------------------

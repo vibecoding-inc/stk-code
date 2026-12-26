@@ -24,28 +24,9 @@
 #include "input/keyboard_config.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
+#include "utils/wasm_bridge.hpp"
 
 using namespace GUIEngine;
-
-namespace
-{
-void saveKeyboardLayoutToBrowserStorage(int layout)
-{
-#ifdef __EMSCRIPTEN__
-    EM_ASM({
-        if (globalThis.stkKeyboardLayout &&
-            typeof globalThis.stkKeyboardLayout.setSavedLayout === "function")
-            globalThis.stkKeyboardLayout.setSavedLayout($0);
-    }, layout);
-#else
-    (void)layout;
-#endif
-}
-}   // namespace
 
 // -----------------------------------------------------------------------------
 
@@ -134,7 +115,7 @@ GUIEngine::EventPropagation InitKeyboardDialog::processEvent(
         DeviceManager* dm = input_manager->getDeviceManager();
         if (dm)
             dm->applyKeyboardLayoutPreset(preset);
-        saveKeyboardLayoutToBrowserStorage((int)preset);
+        WasmBridge::setSavedKeyboardLayout((int)preset);
 
         ModalDialog::dismiss();
         return GUIEngine::EVENT_BLOCK;
@@ -150,7 +131,7 @@ bool InitKeyboardDialog::onEscapePressed()
     DeviceManager* dm = input_manager->getDeviceManager();
     if (dm)
         dm->applyKeyboardLayoutPreset(KEYBOARD_LAYOUT_DEFAULT);
-    saveKeyboardLayoutToBrowserStorage((int)KEYBOARD_LAYOUT_DEFAULT);
+    WasmBridge::setSavedKeyboardLayout((int)KEYBOARD_LAYOUT_DEFAULT);
     ModalDialog::dismiss();
     return true;
 }   // onEscapePressed

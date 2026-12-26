@@ -80,9 +80,7 @@
 
 #include <algorithm>
 
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
+#include "utils/wasm_bridge.hpp"
 
 namespace
 {
@@ -513,10 +511,7 @@ void RaceResultGUI::updateShareButton()
         return;
 
 #ifdef __EMSCRIPTEN__
-    int discord_available = EM_ASM_INT({
-        return (typeof globalThis.stkIsDiscordShareAvailable === "function" &&
-                globalThis.stkIsDiscordShareAvailable()) ? 1 : 0;
-    });
+    bool discord_available = WasmBridge::isDiscordShareAvailable();
     share->setLabel(discord_available ? _("Share") : _("Save PNG"));
     share->setImage("gui/icons/save.png");
     share->setVisible(true);
@@ -567,13 +562,7 @@ void RaceResultGUI::triggerShareScoreboard()
 //-----------------------------------------------------------------------------
 void RaceResultGUI::finishShareScoreboard()
 {
-#ifdef __EMSCRIPTEN__
-    EM_ASM({
-        if (typeof globalThis.stkShareScoreboard === "function") {
-            globalThis.stkShareScoreboard();
-        }
-    });
-#endif
+    WasmBridge::shareScoreboard();
     restoreShareCaptureState();
 }   // finishShareScoreboard
 

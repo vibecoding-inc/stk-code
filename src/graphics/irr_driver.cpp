@@ -87,13 +87,11 @@
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
 #include "utils/vs.hpp"
+#include "utils/wasm_bridge.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <irrlicht.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 #if !defined(SERVER_ONLY) && defined(ANDROID)
 #include <SDL.h>
@@ -484,16 +482,7 @@ void IrrDriver::initDevice()
         // so the canvas fills the Activity without stretching or letterboxing.
         {
             int vp[6] = { 0 };
-            int ok = EM_ASM_INT({
-                if (globalThis.stkViewport &&
-                    typeof globalThis.stkViewport.writeMetrics === "function") {
-                    return globalThis.stkViewport.writeMetrics(HEAP32, $0 >> 2) | 0;
-                }
-                HEAP32[$0 >> 2] = Math.max(320, window.innerWidth | 0);
-                HEAP32[($0 >> 2) + 1] = Math.max(200, window.innerHeight | 0);
-                return 1;
-            }, vp);
-            if (ok && vp[0] >= 320 && vp[1] >= 200)
+            if (WasmBridge::readViewportMetrics(vp) && vp[0] >= 320 && vp[1] >= 200)
             {
                 UserConfigParams::m_real_width = vp[0];
                 UserConfigParams::m_real_height = vp[1];
