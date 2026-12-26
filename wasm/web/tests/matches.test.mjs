@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMatches, ensure_gzipped_bytes } from "../../worker/matches.mjs";
+import { handleMatches, ensure_gzipped_bytes } from "../../worker/routes/matches.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_JWT_SECRET = "matches-test-jwt-secret-0123456789";

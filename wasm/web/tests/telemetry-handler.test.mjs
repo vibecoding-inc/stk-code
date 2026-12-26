@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleTelemetry } from "../../worker/telemetry.mjs";
+import { handleTelemetry } from "../../worker/routes/telemetry.mjs";
 
 // Collect console output so we can assert on the echoed Workers Logs lines
 // without polluting the test runner output.

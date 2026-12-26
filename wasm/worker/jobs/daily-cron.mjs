@@ -8,26 +8,26 @@ import {
   generate_daily_challenge,
   get_vienna_day_key,
   shift_day_key,
-} from "./domains/daily/schedule.mjs";
-import { query_daily_scope_leaderboard } from "./domains/time-trials/queries.mjs";
-import { ensure_podium_image } from "./domains/time-trials/podium.mjs";
+} from "../domains/daily/schedule.mjs";
+import { query_daily_scope_leaderboard } from "../domains/time-trials/queries.mjs";
+import { ensure_podium_image } from "../domains/time-trials/podium.mjs";
 import {
   build_challenge_embed,
   build_challenge_components,
-} from "./domains/time-trials/ui.mjs";
-import { query_verified_leaderboard } from "./db/member-verification.mjs";
+} from "../domains/time-trials/ui.mjs";
+import { query_verified_leaderboard } from "../db/member-verification.mjs";
 import {
   edit_message_via_bot,
   send_message_via_bot,
-} from "./lib/discord-api.mjs";
-import { DAILY_EPOCH_MONTH } from "./domains/daily/leaderboard-stats.mjs";
-import { query_daily_leaderboard_scope } from "./domains/daily/leaderboard-db.mjs";
+} from "../lib/discord-api.mjs";
+import { DAILY_EPOCH_MONTH } from "../domains/daily/leaderboard-stats.mjs";
+import { query_daily_leaderboard_scope } from "../domains/daily/leaderboard-db.mjs";
 import {
   build_daily_leaderboard_embed,
   build_daily_leaderboard_components,
-} from "./domains/daily/leaderboard-ui.mjs";
-import { DAILY_CHAMPION_MIN_PLAYERS } from "./domains/achievements/catalog.mjs";
-import { record_daily_cron_winner } from "./domains/achievements/recorders.mjs";
+} from "../domains/daily/leaderboard-ui.mjs";
+import { DAILY_CHAMPION_MIN_PLAYERS } from "../domains/achievements/catalog.mjs";
+import { record_daily_cron_winner } from "../domains/achievements/recorders.mjs";
 
 export async function handleDailyCron({
   env,

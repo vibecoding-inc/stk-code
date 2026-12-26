@@ -5,10 +5,10 @@ import {
   build_bot_invite_url,
   DAILY_BOT_PING_PERMS,
 } from "../../worker/lib/discord-api.mjs";
-import { handleTokenExchange } from "../../worker/token.mjs";
+import { handleTokenExchange } from "../../worker/routes/token.mjs";
 import { handleTimeTrials } from "../../worker/routes/time-trials.mjs";
 import { compute_podium_hash } from "../../worker/domains/time-trials/podium.mjs";
-import { handleDailyCron } from "../../worker/daily-cron.mjs";
+import { handleDailyCron } from "../../worker/jobs/daily-cron.mjs";
 import {
   generate_daily_challenge,
   get_daily_window_ms,

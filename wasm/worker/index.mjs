@@ -4,14 +4,14 @@
 // to a static file are served directly and never reach this Worker; only
 // dynamic /api/* routes are handled below.
 
-import { handleLaunchPreview, handleTokenExchange } from "./token.mjs";
-import { handleTelemetry } from "./telemetry.mjs";
-import { handleShareAttachment } from "./share-attachment.mjs";
+import { handleLaunchPreview, handleTokenExchange } from "./routes/token.mjs";
+import { handleTelemetry } from "./routes/telemetry.mjs";
+import { handleShareAttachment } from "./routes/share-attachment.mjs";
 import { handleInteractions } from "./interactions/router.mjs";
 import { handleTimeTrials } from "./routes/time-trials.mjs";
-import { handleMatches } from "./matches.mjs";
+import { handleMatches } from "./routes/matches.mjs";
 import { handleAchievements } from "./routes/achievements.mjs";
-import { handleDailyCron } from "./daily-cron.mjs";
+import { handleDailyCron } from "./jobs/daily-cron.mjs";
 
 export default {
   async fetch(request, env, ctx) {

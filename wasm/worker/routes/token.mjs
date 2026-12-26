@@ -18,16 +18,16 @@
 //   DISCORD_BOT_TOKEN      Discord bot token (for /activity-instances/ verification).
 //   JWT_SECRET             random >=32-char secret for signing HS256 session JWTs.
 
-import { json_response as base_json_response } from "./lib/http.mjs";
-import { sign_jwt } from "./lib/jwt.mjs";
-import { get_track } from "./lib/tracks.mjs";
-import { DISCORD_API_BASE } from "./lib/discord-api.mjs";
+import { json_response as base_json_response } from "../lib/http.mjs";
+import { sign_jwt } from "../lib/jwt.mjs";
+import { get_track } from "../lib/tracks.mjs";
+import { DISCORD_API_BASE } from "../lib/discord-api.mjs";
 import {
   format_kart_rule_label,
   get_daily_number,
   get_daily_window_ms,
-} from "./domains/daily/schedule.mjs";
-import { upsert_user, ensure_scope_member } from "./db/users.mjs";
+} from "../domains/daily/schedule.mjs";
+import { upsert_user, ensure_scope_member } from "../db/users.mjs";
 
 function json_response(body, status = 200) {
   return base_json_response(body, status, {"Cache-Control": "no-store"});

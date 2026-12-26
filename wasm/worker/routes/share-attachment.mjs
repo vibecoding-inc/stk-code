@@ -8,7 +8,7 @@
 //   Content-Type: multipart/form-data (field "file")
 // Returns: { attachment: { url: "https://cdn.discordapp.com/..." } }
 
-import { json_response, extract_bearer } from "./lib/http.mjs";
+import { json_response, extract_bearer } from "../lib/http.mjs";
 
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MiB
 

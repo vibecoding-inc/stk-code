@@ -15,7 +15,7 @@ import {
   parse_daily_leaderboard_custom_id,
 } from "../../worker/domains/daily/leaderboard-ui.mjs";
 import { handleInteractions } from "../../worker/interactions/router.mjs";
-import { handleDailyCron } from "../../worker/daily-cron.mjs";
+import { handleDailyCron } from "../../worker/jobs/daily-cron.mjs";
 import { COMMANDS } from "../../scripts/register-commands.mjs";
 
 function bytes_to_hex(bytes) {

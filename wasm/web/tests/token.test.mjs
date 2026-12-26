@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleLaunchPreview, handleTokenExchange } from "../../worker/token.mjs";
+import { handleLaunchPreview, handleTokenExchange } from "../../worker/routes/token.mjs";
 
 test("handleTokenExchange exchanges a Discord authorization code", {concurrency: false}, async () => {
   let original_fetch = globalThis.fetch;

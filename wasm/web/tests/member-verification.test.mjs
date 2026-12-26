@@ -7,7 +7,7 @@ import {
   verify_guild_scope_members,
   query_verified_leaderboard,
 } from "../../worker/db/member-verification.mjs";
-import { handleDailyCron } from "../../worker/daily-cron.mjs";
+import { handleDailyCron } from "../../worker/jobs/daily-cron.mjs";
 import { handleInteractions } from "../../worker/interactions/router.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 

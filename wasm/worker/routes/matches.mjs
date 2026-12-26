@@ -13,10 +13,10 @@ import {
   json_response,
   clean_optional_str,
   parse_int_in_range,
-} from "./lib/http.mjs";
-import { authenticate_session, authenticate_gateway } from "./lib/auth.mjs";
-import { upsert_user, ensure_scope_member } from "./db/users.mjs";
-import { record_multiplayer_match } from "./domains/achievements/recorders.mjs";
+} from "../lib/http.mjs";
+import { authenticate_session, authenticate_gateway } from "../lib/auth.mjs";
+import { upsert_user, ensure_scope_member } from "../db/users.mjs";
+import { record_multiplayer_match } from "../domains/achievements/recorders.mjs";
 
 const MAX_REPLAY_RAW_BYTES = 16 * 1024 * 1024; // 16 MiB uncompressed ASCII ceiling
 const MAX_REPLAY_GZIP_BYTES = 2 * 1024 * 1024; // 2 MiB gzipped ceiling (up to 16 karts)

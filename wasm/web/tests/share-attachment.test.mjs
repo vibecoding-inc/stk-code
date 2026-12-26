@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleShareAttachment } from "../../worker/share-attachment.mjs";
+import { handleShareAttachment } from "../../worker/routes/share-attachment.mjs";
 
 test("handleShareAttachment uploads PNG to Discord and returns CDN url", {concurrency: false}, async () => {
   let original_fetch = globalThis.fetch;
