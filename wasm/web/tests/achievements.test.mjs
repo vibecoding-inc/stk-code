@@ -855,3 +855,56 @@ test("Browser achievements bridge fails open without token or on network error a
   let err_res = await failing.reportRace({track: "abyss"});
   assert.equal(err_res.ok, false);
 });
+
+test("Explorer tab shows missing track/kart hints and Signature Ride shows most used kart", async () => {
+  let db = create_achievements_mock_db();
+  let now_ms = Date.UTC(2026, 11, 26, 14, 0, 0);
+
+  // Complete Antediluvian Abyss (normal) and Around the Lighthouse (reverse) with Adiumy & Tux
+  await record_race_report(db, {
+    user_id: "8001",
+    report: validate_race_report({
+      report_id: "exp-1",
+      track: "abyss",
+      kart: "adiumy",
+      reverse: false,
+      distance_m: 1500,
+    }).report,
+    now_ms,
+  });
+  await record_race_report(db, {
+    user_id: "8001",
+    report: validate_race_report({
+      report_id: "exp-2",
+      track: "lighthouse",
+      kart: "tux",
+      reverse: true,
+      distance_m: 1500,
+    }).report,
+    now_ms: now_ms + 1000,
+  });
+  await record_race_report(db, {
+    user_id: "8001",
+    report: validate_race_report({
+      report_id: "exp-3",
+      track: "abyss",
+      kart: "tux",
+      reverse: false,
+      distance_m: 1500,
+    }).report,
+    now_ms: now_ms + 2000,
+  });
+
+  let snap = await get_user_achievements_snapshot(db, "8001", {now_ms: now_ms + 3000});
+  let embed = build_achievements_embed(snap, {view: "explorer", display_name: "Explorer"});
+  let desc = embed.description;
+
+  // World Tour: abyss & lighthouse are completed, so next alphabetically is Black Forest (19 left)
+  assert.match(desc, /Hint: Try \*\*Black Forest\*\* next \(19 left\)/);
+  // Mirror Master: lighthouse reverse is done, abyss reverse is not -> Antediluvian Abyss (20 left)
+  assert.match(desc, /Hint: Try \*\*Antediluvian Abyss\*\* in Reverse \(20 left\)/);
+  // Garage Collector: adiumy & tux are done -> Amanda next (16 left)
+  assert.match(desc, /Hint: Try \*\*Amanda\*\* next \(16 left\)/);
+  // Signature Ride: Tux used twice
+  assert.match(desc, /Most used kart: \*\*Tux\*\* \(2 races\)/);
+});

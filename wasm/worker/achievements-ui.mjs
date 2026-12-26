@@ -8,7 +8,19 @@ import {
   OFFICIAL_KART_COUNT,
   OFFICIAL_TRACK_COUNT,
 } from "./achievements.mjs";
-import { format_kart_name } from "./tracks.mjs";
+import {
+  KART_NAMES,
+  STANDARD_TRACKS,
+  format_kart_name,
+} from "./tracks.mjs";
+
+const SORTED_OFFICIAL_TRACKS = [...STANDARD_TRACKS].sort((a, b) =>
+  a.name.localeCompare(b.name)
+);
+
+const SORTED_OFFICIAL_KARTS = Object.keys(KART_NAMES).sort((a, b) =>
+  format_kart_name(a).localeCompare(format_kart_name(b))
+);
 
 const EMBED_COLOR_DEFAULT = 0x3b82f6; // Royal blue
 const EMBED_COLOR_GOLD = 0xf59e0b; // Gold accent when >= 50% complete or shared
@@ -88,7 +100,54 @@ function get_tier_name(item) {
   return `Tier ${item.tier}`;
 }
 
-function format_achievement_line(item) {
+function format_explorer_hint(item, snapshot) {
+  let stats = snapshot && snapshot.stats ? snapshot.stats : null;
+  if (!stats) return "";
+
+  if (item.id === "world_tour") {
+    let completed = new Set(Array.isArray(stats.tracks_finished) ? stats.tracks_finished : []);
+    let missing = SORTED_OFFICIAL_TRACKS.filter((t) => !completed.has(t.id));
+    if (missing.length === 0) return "";
+    if (missing.length === 1) {
+      return `\n*Hint: Only **${missing[0].name}** left!*`;
+    }
+    return `\n*Hint: Try **${missing[0].name}** next (${missing.length} left)*`;
+  }
+
+  if (item.id === "mirror_master") {
+    let completed = new Set(Array.isArray(stats.tracks_reverse) ? stats.tracks_reverse : []);
+    let missing = SORTED_OFFICIAL_TRACKS.filter((t) => !completed.has(t.id));
+    if (missing.length === 0) return "";
+    if (missing.length === 1) {
+      return `\n*Hint: Only **${missing[0].name}** in Reverse left!*`;
+    }
+    return `\n*Hint: Try **${missing[0].name}** in Reverse (${missing.length} left)*`;
+  }
+
+  if (item.id === "garage_collector") {
+    let used = new Set(Array.isArray(stats.karts_used) ? stats.karts_used : []);
+    let missing = SORTED_OFFICIAL_KARTS.filter((k) => !used.has(k));
+    if (missing.length === 0) return "";
+    let name = format_kart_name(missing[0]);
+    if (missing.length === 1) {
+      return `\n*Hint: Only **${name}** left!*`;
+    }
+    return `\n*Hint: Try **${name}** next (${missing.length} left)*`;
+  }
+
+  if (item.id === "signature_ride") {
+    if (!snapshot.favorite_kart) {
+      return "\n*Most used kart: None yet*";
+    }
+    let count = Number(snapshot.favorite_kart_count || 0);
+    let unit = count === 1 ? "race" : "races";
+    return `\n*Most used kart: **${format_kart_name(snapshot.favorite_kart)}** (${format_number(count)} ${unit})*`;
+  }
+
+  return "";
+}
+
+function format_achievement_line(item, snapshot) {
   let icon = get_tier_medal(item);
 
   if (item.secret && !item.unlocked) {
@@ -116,7 +175,9 @@ function format_achievement_line(item) {
     }
   }
 
-  return `${header}\n${item.description}${progress_line}`;
+  let hint_line = format_explorer_hint(item, snapshot);
+
+  return `${header}\n${item.description}${progress_line}${hint_line}`;
 }
 
 export function build_achievements_embed(
@@ -205,7 +266,7 @@ export function build_achievements_embed(
   let cat_items = snapshot.items.filter((i) => i.category === active_view);
   let cat_unlocked = cat_items.filter((i) => i.unlocked).length;
   let meta = CATEGORY_META[active_view] || CATEGORY_META.overview;
-  let description = cat_items.map((item) => format_achievement_line(item)).join("\n\n");
+  let description = cat_items.map((item) => format_achievement_line(item, snapshot)).join("\n\n");
 
   return {
     title: `🏆 ${safe_name}'s Achievements — ${meta.title} (${cat_unlocked}/${cat_items.length})`,
