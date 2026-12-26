@@ -38,27 +38,33 @@
  */
 class WasmTimeTrialBridge
 {
+public:
+    struct GhostParticipant
+    {
+        std::string replay_file;
+        std::string user_id;
+        std::string name;
+        std::string avatar;
+        bool        is_self = false;
+    };
+
 private:
-    bool                     m_challenge_mode;
-    std::string              m_challenge_id;
-    std::string              m_track;
-    int                      m_difficulty;
-    int                      m_laps;
-    bool                     m_reverse;
-    bool                     m_is_daily;
-    int                      m_daily_number;
-    std::string              m_day_key;
-    std::string              m_kart_rule_type;
-    std::string              m_kart_rule_value;
-    std::string              m_kart_rule_label;
-    std::string              m_self_user_id;
-    std::string              m_self_name;
-    std::string              m_self_avatar;
-    std::vector<std::string> m_ghost_files;
-    std::vector<std::string> m_ghost_user_ids;
-    std::vector<std::string> m_ghost_names;
-    std::vector<std::string> m_ghost_avatars;
-    std::vector<std::string> m_ghost_is_self;
+    bool                          m_challenge_mode;
+    std::string                   m_challenge_id;
+    std::string                   m_track;
+    int                           m_difficulty;
+    int                           m_laps;
+    bool                          m_reverse;
+    bool                          m_is_daily;
+    int                           m_daily_number;
+    std::string                   m_day_key;
+    std::string                   m_kart_rule_type;
+    std::string                   m_kart_rule_value;
+    std::string                   m_kart_rule_label;
+    std::string                   m_self_user_id;
+    std::string                   m_self_name;
+    std::string                   m_self_avatar;
+    std::vector<GhostParticipant> m_ghosts;
 
     uint32_t                 m_next_req_id;
     uint32_t                 m_pending_refresh_req_id;
@@ -94,11 +100,11 @@ public:
     bool isRefreshInFlight() const { return m_refresh_in_flight; }
     bool hasBestReplay() const
     {
-        return m_challenge_mode && (!m_ghost_files.empty() || m_has_submitted_run);
+        return m_challenge_mode && (!m_ghosts.empty() || m_has_submitted_run);
     }
     bool shouldStartInWatchMode() const
     {
-        return m_challenge_mode && m_start_in_watch_mode && !m_ghost_files.empty();
+        return m_challenge_mode && m_start_in_watch_mode && !m_ghosts.empty();
     }
     bool isExpired() const { return m_challenge_mode && m_is_expired; }
     bool hasSelectedKart() const { return m_has_selected_kart; }

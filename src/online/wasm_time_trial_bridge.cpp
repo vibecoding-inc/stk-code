@@ -41,6 +41,102 @@
 #include <emscripten.h>
 #endif
 
+namespace
+{
+
+using GhostParticipant = WasmTimeTrialBridge::GhostParticipant;
+
+bool parseGhostParticipants(const std::string& json,
+                            std::vector<GhostParticipant>& out)
+{
+    std::vector<std::string> files;
+    if (!SimpleJson::extractStringArray(json, "ghost_files", files))
+        return false;
+
+    std::vector<std::string> user_ids;
+    std::vector<std::string> names;
+    std::vector<std::string> avatars;
+    std::vector<std::string> is_self_flags;
+    SimpleJson::extractStringArray(json, "ghost_user_ids", user_ids);
+    SimpleJson::extractStringArray(json, "ghost_names", names);
+    SimpleJson::extractStringArray(json, "ghost_avatars", avatars);
+    SimpleJson::extractStringArray(json, "ghost_is_self", is_self_flags);
+
+    out.clear();
+    out.reserve(files.size());
+    for (size_t i = 0; i < files.size(); i++)
+    {
+        GhostParticipant g;
+        g.replay_file = std::move(files[i]);
+        if (i < user_ids.size())      g.user_id = std::move(user_ids[i]);
+        if (i < names.size())         g.name    = std::move(names[i]);
+        if (i < avatars.size())       g.avatar  = std::move(avatars[i]);
+        if (i < is_self_flags.size()) g.is_self = (is_self_flags[i] == "1");
+        out.push_back(std::move(g));
+    }
+    return true;
+}
+
+#ifndef SERVER_ONLY
+ReplayPlay* resetReplaySession(const std::string& self_user_id,
+                               const std::string& self_name,
+                               const std::string& self_avatar)
+{
+    if (!ReplayPlay::get())
+        ReplayPlay::create();
+
+    ReplayPlay* rp = ReplayPlay::get();
+    rp->clearReplayFileList();
+    DiscordAvatarManager::get()->clearReplayMappings();
+
+    if (!self_user_id.empty())
+    {
+        DiscordAvatarManager::get()->registerUser(
+            self_user_id, self_name, self_avatar);
+    }
+    return rp;
+}
+
+bool loadGhostReplay(ReplayPlay* rp,
+                     const GhostParticipant& ghost,
+                     bool label_self_pb,
+                     std::vector<unsigned int>& active_indices)
+{
+    if (!rp->addReplayFile(ghost.replay_file, /*custom_replay*/ true))
+        return false;
+
+    active_indices.push_back(rp->getNumReplayFile() - 1);
+    const bool append_pb = label_self_pb && ghost.is_self;
+
+    if (!ghost.user_id.empty())
+    {
+        DiscordAvatarManager::get()->registerUser(
+            ghost.user_id, ghost.name, ghost.avatar);
+        std::string controller_name = "<@" + ghost.user_id + ">";
+        if (append_pb)
+        {
+            // I18N: Label appended to the player's own Personal Best ghost kart (%s is player name)
+            controller_name = StringUtils::wideToUtf8(
+                _("%s (PB)", StringUtils::utf8ToWide(controller_name)));
+        }
+        DiscordAvatarManager::get()->registerReplayControllerName(
+            ghost.replay_file, controller_name);
+    }
+    else if (!ghost.name.empty())
+    {
+        std::string controller_name = append_pb
+            ? StringUtils::wideToUtf8(
+                _("%s (PB)", StringUtils::utf8ToWide(ghost.name)))
+            : ghost.name;
+        DiscordAvatarManager::get()->registerReplayControllerName(
+            ghost.replay_file, controller_name);
+    }
+    return true;
+}
+#endif
+
+}   // namespace
+
 // ----------------------------------------------------------------------------
 WasmTimeTrialBridge::WasmTimeTrialBridge()
     : m_challenge_mode(false),
@@ -125,19 +221,11 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     SimpleJson::extractString(json, "kart_rule_value", kart_rule_value);
     SimpleJson::extractString(json, "kart_rule_label", kart_rule_label);
 
-    std::vector<std::string> ghosts;
-    std::vector<std::string> ghost_user_ids;
-    std::vector<std::string> ghost_names;
-    std::vector<std::string> ghost_avatars;
-    std::vector<std::string> ghost_is_self;
     SimpleJson::extractString(json, "self_user_id", m_self_user_id);
     SimpleJson::extractString(json, "self_name", m_self_name);
     SimpleJson::extractString(json, "self_avatar", m_self_avatar);
-    SimpleJson::extractStringArray(json, "ghost_files", ghosts);
-    SimpleJson::extractStringArray(json, "ghost_user_ids", ghost_user_ids);
-    SimpleJson::extractStringArray(json, "ghost_names", ghost_names);
-    SimpleJson::extractStringArray(json, "ghost_avatars", ghost_avatars);
-    SimpleJson::extractStringArray(json, "ghost_is_self", ghost_is_self);
+    std::vector<GhostParticipant> ghosts;
+    parseGhostParticipants(json, ghosts);
 
     m_challenge_id = cid;
     m_track = track;
@@ -152,11 +240,7 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
     m_kart_rule_type = kart_rule_type.empty() ? "any" : std::move(kart_rule_type);
     m_kart_rule_value = std::move(kart_rule_value);
     m_kart_rule_label = std::move(kart_rule_label);
-    m_ghost_files = std::move(ghosts);
-    m_ghost_user_ids = std::move(ghost_user_ids);
-    m_ghost_names = std::move(ghost_names);
-    m_ghost_avatars = std::move(ghost_avatars);
-    m_ghost_is_self = std::move(ghost_is_self);
+    m_ghosts = std::move(ghosts);
     m_challenge_mode = true;
 
     Log::info("WasmTimeTrialBridge",
@@ -164,7 +248,7 @@ void WasmTimeTrialBridge::parsePreparedJson(const std::string& json)
               m_is_daily ? "Daily Time Trial" : "Time Trial",
               m_challenge_id.c_str(), m_track.c_str(), m_laps, m_difficulty,
               (int)m_reverse, m_kart_rule_type.c_str(),
-              m_kart_rule_value.c_str(), (unsigned)m_ghost_files.size());
+              m_kart_rule_value.c_str(), (unsigned)m_ghosts.size());
 }   // parsePreparedJson
 
 // ----------------------------------------------------------------------------
@@ -185,59 +269,18 @@ void WasmTimeTrialBridge::startChallengeRace()
 #ifndef SERVER_ONLY
     if (!m_challenge_mode) return;
 
-    if (!ReplayPlay::get())
-        ReplayPlay::create();
-
-    ReplayPlay* rp = ReplayPlay::get();
-    rp->clearReplayFileList();
-    DiscordAvatarManager::get()->clearReplayMappings();
-
-    if (!m_self_user_id.empty())
-    {
-        DiscordAvatarManager::get()->registerUser(
-            m_self_user_id, m_self_name, m_self_avatar);
-    }
+    ReplayPlay* rp = resetReplaySession(m_self_user_id, m_self_name, m_self_avatar);
 
     std::vector<unsigned int> active_indices;
     unsigned int failed_count = 0;
-    for (size_t i = 0; i < m_ghost_files.size(); i++)
+    for (const GhostParticipant& ghost : m_ghosts)
     {
-        const std::string& path = m_ghost_files[i];
-        if (rp->addReplayFile(path, /*custom_replay*/ true))
-        {
-            active_indices.push_back(rp->getNumReplayFile() - 1);
-            std::string uid = i < m_ghost_user_ids.size() ? m_ghost_user_ids[i] : "";
-            std::string name = i < m_ghost_names.size() ? m_ghost_names[i] : "";
-            std::string avatar = i < m_ghost_avatars.size() ? m_ghost_avatars[i] : "";
-            bool is_self = i < m_ghost_is_self.size() && m_ghost_is_self[i] == "1";
-            if (!uid.empty())
-            {
-                DiscordAvatarManager::get()->registerUser(uid, name, avatar);
-                std::string controller_name = "<@" + uid + ">";
-                if (is_self)
-                {
-                    // I18N: Label appended to the player's own Personal Best ghost kart (%s is player name)
-                    controller_name = StringUtils::wideToUtf8(
-                        _("%s (PB)", StringUtils::utf8ToWide(controller_name)));
-                }
-                DiscordAvatarManager::get()->registerReplayControllerName(
-                    path, controller_name);
-            }
-            else if (!name.empty())
-            {
-                std::string controller_name = is_self
-                    ? StringUtils::wideToUtf8(
-                        _("%s (PB)", StringUtils::utf8ToWide(name)))
-                    : name;
-                DiscordAvatarManager::get()->registerReplayControllerName(
-                    path, controller_name);
-            }
-        }
-        else
+        if (!loadGhostReplay(rp, ghost, /*label_self_pb*/ true, active_indices))
         {
             failed_count++;
             Log::warn("WasmTimeTrialBridge",
-                      "Failed to load ghost replay file '%s'.", path.c_str());
+                      "Failed to load ghost replay file '%s'.",
+                      ghost.replay_file.c_str());
         }
     }
     if (failed_count > 0)
@@ -279,48 +322,23 @@ void WasmTimeTrialBridge::startChallengeRace()
 bool WasmTimeTrialBridge::startWatchBestReplay()
 {
 #ifndef SERVER_ONLY
-    if (!m_challenge_mode || m_ghost_files.empty())
+    if (!m_challenge_mode || m_ghosts.empty())
         return false;
 
-    if (!ReplayPlay::get())
-        ReplayPlay::create();
-
-    ReplayPlay* rp = ReplayPlay::get();
-    rp->clearReplayFileList();
-    DiscordAvatarManager::get()->clearReplayMappings();
-
-    if (!m_self_user_id.empty())
-    {
-        DiscordAvatarManager::get()->registerUser(
-            m_self_user_id, m_self_name, m_self_avatar);
-    }
+    ReplayPlay* rp = resetReplaySession(m_self_user_id, m_self_name, m_self_avatar);
 
     std::vector<unsigned int> active_indices;
     std::string best_display_name;
-    for (size_t i = 0; i < m_ghost_files.size(); i++)
+    for (const GhostParticipant& ghost : m_ghosts)
     {
-        const std::string& path = m_ghost_files[i];
-        if (!rp->addReplayFile(path, /*custom_replay*/ true))
+        if (!loadGhostReplay(rp, ghost, /*label_self_pb*/ false, active_indices))
         {
             Log::warn("WasmTimeTrialBridge",
-                      "Failed to load best replay file '%s'.", path.c_str());
+                      "Failed to load best replay file '%s'.",
+                      ghost.replay_file.c_str());
             continue;
         }
-        active_indices.push_back(rp->getNumReplayFile() - 1);
-        std::string uid = i < m_ghost_user_ids.size() ? m_ghost_user_ids[i] : "";
-        std::string name = i < m_ghost_names.size() ? m_ghost_names[i] : "";
-        std::string avatar = i < m_ghost_avatars.size() ? m_ghost_avatars[i] : "";
-        best_display_name = name;
-        if (!uid.empty())
-        {
-            DiscordAvatarManager::get()->registerUser(uid, name, avatar);
-            DiscordAvatarManager::get()->registerReplayControllerName(
-                path, "<@" + uid + ">");
-        }
-        else if (!name.empty())
-        {
-            DiscordAvatarManager::get()->registerReplayControllerName(path, name);
-        }
+        best_display_name = ghost.name;
         break;
     }
 
@@ -445,7 +463,7 @@ void WasmTimeTrialBridge::requestGhostRefresh(PendingRefreshAction action)
 #else
     if (action == REFRESH_WATCH_BEST)
     {
-        if (m_ghost_files.empty())
+        if (m_ghosts.empty())
         {
             MessageQueue::add(MessageQueue::MT_ERROR, _("No replay available yet."));
             return;
@@ -496,24 +514,16 @@ void WasmTimeTrialBridge::onGhostsReady(uint32_t req_id, int http_status,
         bool is_expired = m_is_expired;
         if (SimpleJson::extractBool(json, "is_expired", is_expired))
             m_is_expired = is_expired;
-        std::vector<std::string> ghosts;
-        if (SimpleJson::extractStringArray(json, "ghost_files", ghosts))
+        std::vector<GhostParticipant> ghosts;
+        if (parseGhostParticipants(json, ghosts))
         {
-            m_ghost_files = std::move(ghosts);
-            m_ghost_user_ids.clear();
-            m_ghost_names.clear();
-            m_ghost_avatars.clear();
-            m_ghost_is_self.clear();
-            SimpleJson::extractStringArray(json, "ghost_user_ids", m_ghost_user_ids);
-            SimpleJson::extractStringArray(json, "ghost_names", m_ghost_names);
-            SimpleJson::extractStringArray(json, "ghost_avatars", m_ghost_avatars);
-            SimpleJson::extractStringArray(json, "ghost_is_self", m_ghost_is_self);
+            m_ghosts = std::move(ghosts);
         }
     }
 
     if (action == REFRESH_WATCH_BEST)
     {
-        if (m_ghost_files.empty())
+        if (m_ghosts.empty())
         {
             MessageQueue::add(MessageQueue::MT_ERROR, _("No replay available yet."));
             return;
