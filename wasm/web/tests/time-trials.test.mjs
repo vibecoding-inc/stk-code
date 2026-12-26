@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions } from "../../worker/interactions/router.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
 import { handleTimeTrials } from "../../worker/routes/time-trials.mjs";
 import {

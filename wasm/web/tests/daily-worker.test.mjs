@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions } from "../../worker/interactions/router.mjs";
 import {
   build_bot_invite_url,
   DAILY_BOT_PING_PERMS,

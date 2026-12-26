@@ -7,7 +7,7 @@
 import { handleLaunchPreview, handleTokenExchange } from "./token.mjs";
 import { handleTelemetry } from "./telemetry.mjs";
 import { handleShareAttachment } from "./share-attachment.mjs";
-import { handleInteractions } from "./interactions.mjs";
+import { handleInteractions } from "./interactions/router.mjs";
 import { handleTimeTrials } from "./routes/time-trials.mjs";
 import { handleMatches } from "./matches.mjs";
 import { handleAchievements } from "./routes/achievements.mjs";

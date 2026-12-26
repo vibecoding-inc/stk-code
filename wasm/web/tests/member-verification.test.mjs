@@ -8,7 +8,7 @@ import {
   query_verified_leaderboard,
 } from "../../worker/db/member-verification.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions } from "../../worker/interactions/router.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_JWT_SECRET = "member-verification-test-secret-0123456789";

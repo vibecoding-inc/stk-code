@@ -14,7 +14,7 @@ import {
   build_daily_leaderboard_components,
   parse_daily_leaderboard_custom_id,
 } from "../../worker/domains/daily/leaderboard-ui.mjs";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions } from "../../worker/interactions/router.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
 import { COMMANDS } from "../../scripts/register-commands.mjs";
 

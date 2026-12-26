@@ -25,7 +25,7 @@ import {
   parse_achievements_custom_id,
 } from "../../worker/domains/achievements/ui.mjs";
 import { handleAchievements } from "../../worker/routes/achievements.mjs";
-import { handleInteractions } from "../../worker/interactions.mjs";
+import { handleInteractions } from "../../worker/interactions/router.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 import { COMMANDS } from "../../scripts/register-commands.mjs";
 import { create_achievements_bridge } from "../achievements.js";
