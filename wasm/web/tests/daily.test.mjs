@@ -16,7 +16,7 @@ import {
   resolve_day_input,
   format_kart_rule_label,
   generate_daily_challenge,
-} from "../../worker/daily.mjs";
+} from "../../worker/domains/daily/schedule.mjs";
 import {
   KART_NAMES,
   STANDARD_TRACKS,

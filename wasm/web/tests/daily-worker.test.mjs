@@ -12,7 +12,7 @@ import {
   generate_daily_challenge,
   get_daily_window_ms,
   shift_day_key,
-} from "../../worker/daily.mjs";
+} from "../../worker/domains/daily/schedule.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 
 const TEST_JWT_SECRET = "daily-time-trials-test-secret-0123456789";

@@ -27,7 +27,7 @@ import {
   get_daily_number,
   get_daily_window_ms,
   shift_day_key,
-} from "./daily.mjs";
+} from "./domains/daily/schedule.mjs";
 import { record_time_trial_submission } from "./domains/achievements/recorders.mjs";
 
 const MAX_REPLAY_BYTES = 512 * 1024; // 512 KiB gzipped

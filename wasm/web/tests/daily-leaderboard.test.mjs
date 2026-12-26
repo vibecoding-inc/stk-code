@@ -7,11 +7,13 @@ import {
   resolve_period_input,
   points_for_daily_rank,
   compute_daily_leaderboard_stats,
+} from "../../worker/domains/daily/leaderboard-stats.mjs";
+import {
   build_daily_leaderboard_embed,
   build_daily_personal_stats_embed,
   build_daily_leaderboard_components,
   parse_daily_leaderboard_custom_id,
-} from "../../worker/daily-leaderboard.mjs";
+} from "../../worker/domains/daily/leaderboard-ui.mjs";
 import { handleInteractions } from "../../worker/interactions.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
 import { COMMANDS } from "../../scripts/register-commands.mjs";

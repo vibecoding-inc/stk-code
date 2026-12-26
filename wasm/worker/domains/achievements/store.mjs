@@ -5,7 +5,7 @@ import {
   generate_daily_challenge,
   get_vienna_day_key,
   shift_day_key,
-} from "../../daily.mjs";
+} from "../daily/schedule.mjs";
 import {
   ACHIEVEMENTS,
   DAILY_CHAMPION_MIN_PLAYERS,

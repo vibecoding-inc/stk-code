@@ -1,6 +1,6 @@
 // Pure achievement stat helpers, streak/tier calculations, and race report validation.
 
-import { DAILY_TIMEZONE, shift_day_key } from "../../daily.mjs";
+import { DAILY_TIMEZONE, shift_day_key } from "../daily/schedule.mjs";
 import { KART_NAMES, get_track } from "../../lib/tracks.mjs";
 
 // Sanity clamps for client-submitted single-race reports so bad/corrupt payloads

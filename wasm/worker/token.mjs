@@ -26,7 +26,7 @@ import {
   format_kart_rule_label,
   get_daily_number,
   get_daily_window_ms,
-} from "./daily.mjs";
+} from "./domains/daily/schedule.mjs";
 import { upsert_user, ensure_scope_member } from "./db/users.mjs";
 
 function json_response(body, status = 200) {

@@ -1,7 +1,7 @@
 // Achievement event recorders invoked by Time Trials, Multiplayer Matches,
 // Daily Cron, and client post-race telemetry reports.
 
-import { get_vienna_day_key } from "../../daily.mjs";
+import { get_vienna_day_key } from "../daily/schedule.mjs";
 import {
   DAILY_CHAMPION_MIN_PLAYERS,
   METRONOME_MAX_LAP_DIFF_MS,

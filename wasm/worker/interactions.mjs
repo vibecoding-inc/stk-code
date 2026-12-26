@@ -36,7 +36,7 @@ import {
   get_vienna_day_key,
   is_valid_day_key,
   resolve_day_input,
-} from "./daily.mjs";
+} from "./domains/daily/schedule.mjs";
 import {
   query_scope_leaderboard,
   query_daily_scope_leaderboard,
@@ -48,12 +48,14 @@ import {
 import {
   resolve_period_input,
   normalize_leaderboard_view,
-  query_daily_leaderboard_scope,
+} from "./domains/daily/leaderboard-stats.mjs";
+import { query_daily_leaderboard_scope } from "./domains/daily/leaderboard-db.mjs";
+import {
   build_daily_leaderboard_embed,
   build_daily_leaderboard_components,
   build_daily_personal_stats_embed,
   parse_daily_leaderboard_custom_id,
-} from "./daily-leaderboard.mjs";
+} from "./domains/daily/leaderboard-ui.mjs";
 import { get_user_achievements_snapshot } from "./domains/achievements/store.mjs";
 import {
   normalize_achievements_view,

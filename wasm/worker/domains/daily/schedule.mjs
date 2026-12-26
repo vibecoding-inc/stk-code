@@ -3,7 +3,7 @@
 // Every Discord server and DM shares the same global Daily Challenge for a given
 // Europe/Vienna calendar date (`YYYY-MM-DD`), rolling over at 00:00:00 Vienna time.
 
-import { STANDARD_TRACKS, format_kart_name } from "./lib/tracks.mjs";
+import { STANDARD_TRACKS, format_kart_name } from "../../lib/tracks.mjs";
 
 export const DAILY_TIMEZONE = "Europe/Vienna";
 export const DAILY_EPOCH = "2026-12-01";
@@ -53,6 +53,18 @@ const VIENNA_PARTS_FMT = new Intl.DateTimeFormat("en-GB", {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SEED_PREFIX = "stk-daily-v1:";
+
+/**
+ * Returns true if `challenge` represents a global Daily Time Trial challenge.
+ */
+export function is_daily_challenge(challenge) {
+  return Boolean(
+    challenge &&
+    challenge.challenge_type === "daily" &&
+    typeof challenge.day_key === "string" &&
+    challenge.day_key.length > 0
+  );
+}
 
 /**
  * Returns true if `value` is a valid ISO calendar date `YYYY-MM-DD`.
