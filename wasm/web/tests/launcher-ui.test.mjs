@@ -117,13 +117,20 @@ test("all launcher translations cover every English key and avoid middle-dot/bul
   }
 
   let index_html = fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8");
+  let launcher_css = fs.readFileSync(path.join(WEB_DIR, "launcher.css"), "utf8");
   for (let bad of ["\u00b7", "\u2022", "&middot;", "&bull;", "&#183;"]) {
     assert.ok(!index_html.includes(bad), `Forbidden dot '${bad}' found in index.html`);
+    assert.ok(!launcher_css.includes(bad), `Forbidden dot '${bad}' found in launcher.css`);
   }
   assert.match(
     index_html,
+    /<link\s+rel="stylesheet"\s+href="\/launcher\.css">/,
+    "index.html must load /launcher.css"
+  );
+  assert.match(
+    launcher_css,
     /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/,
-    "index.html must enforce [hidden] { display: none !important; } so flex/inline-flex components stay hidden"
+    "launcher.css must enforce [hidden] { display: none !important; } so flex/inline-flex components stay hidden"
   );
 });
 
@@ -272,11 +279,20 @@ test("describe_launch_mode distinguishes Lobby, Daily Time Trial, and regular Ti
   );
 });
 
-test("all /ui/ asset references in index.html and script.js exist on disk", () => {
+test("all /ui/ asset references in launcher HTML, CSS, and JS exist on disk", () => {
   let files = [
     fs.readFileSync(path.join(WEB_DIR, "index.html"), "utf8"),
+    fs.readFileSync(path.join(WEB_DIR, "launcher.css"), "utf8"),
     fs.readFileSync(path.join(WEB_DIR, "script.js"), "utf8"),
   ];
+  let launcher_dir = path.join(WEB_DIR, "launcher");
+  if (fs.existsSync(launcher_dir)) {
+    for (let entry of fs.readdirSync(launcher_dir)) {
+      if (entry.endsWith(".js")) {
+        files.push(fs.readFileSync(path.join(launcher_dir, entry), "utf8"));
+      }
+    }
+  }
   let refs = new Set();
   for (let content of files) {
     for (let match of content.matchAll(/\/ui\/[A-Za-z0-9_.-]+/g)) {
