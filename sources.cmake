@@ -4,6 +4,7 @@
 # Added highlight_director.{hpp,cpp}
 # Added replay_world_player.{hpp,cpp}
 # Added wasm_achievements_bridge.{hpp,cpp}
+# Added wasm_bridge.{hpp,cpp}
 file(GLOB_RECURSE STK_HEADERS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "src/*.hpp")
 file(GLOB_RECURSE STK_SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "src/*.cpp")
 file(GLOB_RECURSE STK_SHADERS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} "data/shaders/*")

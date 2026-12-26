@@ -292,6 +292,43 @@ export function create_runtime_bridges({
     });
     global_scope.stkShareScoreboard = () => scoreboard_sharer.capture_and_share();
     global_scope.stkIsDiscordShareAvailable = () => is_discord_share_available(global_scope);
+
+    // Unified runtime namespace consumed by C++ WasmBridge (`src/utils/wasm_bridge.cpp`).
+    // Dynamic getters reflect bridges initialized later during Discord boot / main().
+    global_scope.stkRuntime = {
+      storage: {
+        syncIdbfs: () => asset_cache.sync_idbfs(),
+        loadIdbfs: () => asset_cache.load_idbfs(),
+      },
+      get viewport() { return global_scope.stkViewport || null; },
+      controls: {
+        get motionSensors() { return global_scope.stkMotionSensors || null; },
+        get keyboardLayout() { return global_scope.stkKeyboardLayout || null; },
+      },
+      discord: {
+        get presence() { return global_scope.stkDiscordPresence || null; },
+        get participants() { return global_scope.stkDiscordParticipants || null; },
+        get avatars() { return global_scope.stkDiscordAvatars || null; },
+        get invite() { return global_scope.stkDiscordInvite || null; },
+        share: {
+          isAvailable: () => is_discord_share_available(global_scope),
+          captureAndShare: () => scoreboard_sharer.capture_and_share(),
+        },
+      },
+      get transition() { return global_scope.stkRaceTransition || null; },
+      lan: {
+        get bridge() { return global_scope.stkLanBridge || null; },
+        reconnect: (req_id) => {
+          if (typeof global_scope.stkReconnectLanBridge === "function") {
+            global_scope.stkReconnectLanBridge(req_id);
+          }
+        },
+      },
+      get timeTrials() { return global_scope.stkTimeTrials || null; },
+      get achievements() { return global_scope.stkAchievements || null; },
+      get perf() { return global_scope.stkPerfMonitor || null; },
+      get telemetry() { return diagnostics.get_telemetry() || global_scope.telemetry || null; },
+    };
   }
 
   function load_emscripten_runtime() {
