@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleInteractions } from "../../worker/interactions.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
+import { handleTimeTrials } from "../../worker/routes/time-trials.mjs";
 import {
-  handleTimeTrials,
   compute_podium_hash,
   ensure_podium_image,
-  build_challenge_embed,
-} from "../../worker/time-trials.mjs";
+} from "../../worker/domains/time-trials/podium.mjs";
+import { build_challenge_embed } from "../../worker/domains/time-trials/ui.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 import { autocomplete_tracks, DEFAULT_LAPS } from "../../worker/lib/tracks.mjs";
 import { COMMANDS, register_commands } from "../../scripts/register-commands.mjs";

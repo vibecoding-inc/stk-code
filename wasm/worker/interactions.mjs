@@ -34,17 +34,19 @@ import {
   generate_daily_challenge,
   get_daily_window_ms,
   get_vienna_day_key,
+  is_daily_challenge,
   is_valid_day_key,
   resolve_day_input,
 } from "./domains/daily/schedule.mjs";
 import {
   query_scope_leaderboard,
   query_daily_scope_leaderboard,
-  is_daily_challenge,
-  ensure_podium_image,
+} from "./domains/time-trials/queries.mjs";
+import { ensure_podium_image } from "./domains/time-trials/podium.mjs";
+import {
   build_challenge_embed,
   build_challenge_components,
-} from "./time-trials.mjs";
+} from "./domains/time-trials/ui.mjs";
 import {
   resolve_period_input,
   normalize_leaderboard_view,

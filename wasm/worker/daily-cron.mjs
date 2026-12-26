@@ -9,12 +9,12 @@ import {
   get_vienna_day_key,
   shift_day_key,
 } from "./domains/daily/schedule.mjs";
+import { query_daily_scope_leaderboard } from "./domains/time-trials/queries.mjs";
+import { ensure_podium_image } from "./domains/time-trials/podium.mjs";
 import {
-  query_daily_scope_leaderboard,
-  ensure_podium_image,
   build_challenge_embed,
   build_challenge_components,
-} from "./time-trials.mjs";
+} from "./domains/time-trials/ui.mjs";
 import { query_verified_leaderboard } from "./db/member-verification.mjs";
 import {
   edit_message_via_bot,

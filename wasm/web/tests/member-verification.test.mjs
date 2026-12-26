@@ -1,9 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  query_daily_scope_leaderboard,
-  handleTimeTrials,
-} from "../../worker/time-trials.mjs";
+import { query_daily_scope_leaderboard } from "../../worker/domains/time-trials/queries.mjs";
+import { handleTimeTrials } from "../../worker/routes/time-trials.mjs";
 import {
   MEMBER_VERIFY_TTL_MS,
   verify_guild_scope_members,

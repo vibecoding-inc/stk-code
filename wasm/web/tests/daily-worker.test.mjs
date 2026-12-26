@@ -6,7 +6,8 @@ import {
   DAILY_BOT_PING_PERMS,
 } from "../../worker/lib/discord-api.mjs";
 import { handleTokenExchange } from "../../worker/token.mjs";
-import { handleTimeTrials, compute_podium_hash } from "../../worker/time-trials.mjs";
+import { handleTimeTrials } from "../../worker/routes/time-trials.mjs";
+import { compute_podium_hash } from "../../worker/domains/time-trials/podium.mjs";
 import { handleDailyCron } from "../../worker/daily-cron.mjs";
 import {
   generate_daily_challenge,
