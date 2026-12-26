@@ -26,10 +26,8 @@ import {
   build_daily_leaderboard_embed,
   build_daily_leaderboard_components,
 } from "./daily-leaderboard.mjs";
-import {
-  DAILY_CHAMPION_MIN_PLAYERS,
-  record_daily_cron_winner,
-} from "./achievements.mjs";
+import { DAILY_CHAMPION_MIN_PLAYERS } from "./domains/achievements/catalog.mjs";
+import { record_daily_cron_winner } from "./domains/achievements/recorders.mjs";
 
 export async function handleDailyCron({
   env,

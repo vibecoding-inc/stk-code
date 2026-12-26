@@ -28,7 +28,7 @@ import {
   get_daily_window_ms,
   shift_day_key,
 } from "./daily.mjs";
-import { record_time_trial_submission } from "./achievements.mjs";
+import { record_time_trial_submission } from "./domains/achievements/recorders.mjs";
 
 const MAX_REPLAY_BYTES = 512 * 1024; // 512 KiB gzipped
 const MAX_GHOSTS_RETURNED = 20;

@@ -7,12 +7,12 @@ import {
   ACHIEVEMENT_VIEWS,
   OFFICIAL_KART_COUNT,
   OFFICIAL_TRACK_COUNT,
-} from "./achievements.mjs";
+} from "./catalog.mjs";
 import {
   KART_NAMES,
   STANDARD_TRACKS,
   format_kart_name,
-} from "./lib/tracks.mjs";
+} from "../../lib/tracks.mjs";
 
 const SORTED_OFFICIAL_TRACKS = [...STANDARD_TRACKS].sort((a, b) =>
   a.name.localeCompare(b.name)

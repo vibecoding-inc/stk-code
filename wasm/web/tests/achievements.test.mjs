@@ -3,22 +3,28 @@ import assert from "node:assert/strict";
 import {
   ACHIEVEMENTS,
   DAILY_CHAMPION_MIN_PLAYERS,
+} from "../../worker/domains/achievements/catalog.mjs";
+import {
   compute_best_daily_streak,
+  get_vienna_hour,
+  validate_race_report,
+} from "../../worker/domains/achievements/stats.mjs";
+import {
   ensure_user_stats_ready,
   get_user_achievements_snapshot,
-  get_vienna_hour,
-  handleAchievements,
+} from "../../worker/domains/achievements/store.mjs";
+import {
   record_daily_cron_winner,
   record_multiplayer_match,
   record_race_report,
   record_time_trial_submission,
-  validate_race_report,
-} from "../../worker/achievements.mjs";
+} from "../../worker/domains/achievements/recorders.mjs";
 import {
   build_achievements_components,
   build_achievements_embed,
   parse_achievements_custom_id,
-} from "../../worker/achievements-ui.mjs";
+} from "../../worker/domains/achievements/ui.mjs";
+import { handleAchievements } from "../../worker/routes/achievements.mjs";
 import { handleInteractions } from "../../worker/interactions.mjs";
 import { sign_jwt } from "../../worker/lib/jwt.mjs";
 import { COMMANDS } from "../../scripts/register-commands.mjs";

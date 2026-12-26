@@ -10,7 +10,7 @@ import { handleShareAttachment } from "./share-attachment.mjs";
 import { handleInteractions } from "./interactions.mjs";
 import { handleTimeTrials } from "./time-trials.mjs";
 import { handleMatches } from "./matches.mjs";
-import { handleAchievements } from "./achievements.mjs";
+import { handleAchievements } from "./routes/achievements.mjs";
 import { handleDailyCron } from "./daily-cron.mjs";
 
 export default {

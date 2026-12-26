@@ -54,13 +54,13 @@ import {
   build_daily_personal_stats_embed,
   parse_daily_leaderboard_custom_id,
 } from "./daily-leaderboard.mjs";
-import { get_user_achievements_snapshot } from "./achievements.mjs";
+import { get_user_achievements_snapshot } from "./domains/achievements/store.mjs";
 import {
   normalize_achievements_view,
   build_achievements_embed,
   build_achievements_components,
   parse_achievements_custom_id,
-} from "./achievements-ui.mjs";
+} from "./domains/achievements/ui.mjs";
 
 const INTERACTION_TYPE = {
   PING: 1,
