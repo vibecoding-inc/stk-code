@@ -899,12 +899,12 @@ test("Explorer tab shows missing track/kart hints and Signature Ride shows most 
   let embed = build_achievements_embed(snap, {view: "explorer", display_name: "Explorer"});
   let desc = embed.description;
 
-  // World Tour: abyss & lighthouse are completed, so next alphabetically is Black Forest (19 left)
-  assert.match(desc, /Hint: Try \*\*Black Forest\*\* next \(19 left\)/);
-  // Mirror Master: lighthouse reverse is done, abyss reverse is not -> Antediluvian Abyss (20 left)
-  assert.match(desc, /Hint: Try \*\*Antediluvian Abyss\*\* in Reverse \(20 left\)/);
-  // Garage Collector: adiumy & tux are done -> Amanda next (16 left)
-  assert.match(desc, /Hint: Try \*\*Amanda\*\* next \(16 left\)/);
-  // Signature Ride: Tux used twice
-  assert.match(desc, /Most used kart: \*\*Tux\*\* \(2 races\)/);
+  // World Tour: abyss & lighthouse are completed, so next alphabetically is Black Forest
+  assert.match(desc, /\*Hint: Try \*\*Black Forest\*\* next\*/);
+  // Mirror Master: lighthouse reverse is done, abyss reverse is not -> Antediluvian Abyss
+  assert.match(desc, /\*Hint: Try \*\*Antediluvian Abyss\*\* in Reverse\*/);
+  // Garage Collector: adiumy & tux are done -> Amanda next
+  assert.match(desc, /\*Hint: Try \*\*Amanda\*\* next\*/);
+  // Signature Ride: Tux is the most used kart
+  assert.match(desc, /\*Most used kart: \*\*Tux\*\*\*/);
 });

@@ -106,42 +106,27 @@ function format_explorer_hint(item, snapshot) {
 
   if (item.id === "world_tour") {
     let completed = new Set(Array.isArray(stats.tracks_finished) ? stats.tracks_finished : []);
-    let missing = SORTED_OFFICIAL_TRACKS.filter((t) => !completed.has(t.id));
-    if (missing.length === 0) return "";
-    if (missing.length === 1) {
-      return `\n*Hint: Only **${missing[0].name}** left!*`;
-    }
-    return `\n*Hint: Try **${missing[0].name}** next (${missing.length} left)*`;
+    let missing = SORTED_OFFICIAL_TRACKS.find((t) => !completed.has(t.id));
+    return missing ? `\n*Hint: Try **${missing.name}** next*` : "";
   }
 
   if (item.id === "mirror_master") {
     let completed = new Set(Array.isArray(stats.tracks_reverse) ? stats.tracks_reverse : []);
-    let missing = SORTED_OFFICIAL_TRACKS.filter((t) => !completed.has(t.id));
-    if (missing.length === 0) return "";
-    if (missing.length === 1) {
-      return `\n*Hint: Only **${missing[0].name}** in Reverse left!*`;
-    }
-    return `\n*Hint: Try **${missing[0].name}** in Reverse (${missing.length} left)*`;
+    let missing = SORTED_OFFICIAL_TRACKS.find((t) => !completed.has(t.id));
+    return missing ? `\n*Hint: Try **${missing.name}** in Reverse*` : "";
   }
 
   if (item.id === "garage_collector") {
     let used = new Set(Array.isArray(stats.karts_used) ? stats.karts_used : []);
-    let missing = SORTED_OFFICIAL_KARTS.filter((k) => !used.has(k));
-    if (missing.length === 0) return "";
-    let name = format_kart_name(missing[0]);
-    if (missing.length === 1) {
-      return `\n*Hint: Only **${name}** left!*`;
-    }
-    return `\n*Hint: Try **${name}** next (${missing.length} left)*`;
+    let missing = SORTED_OFFICIAL_KARTS.find((k) => !used.has(k));
+    return missing ? `\n*Hint: Try **${format_kart_name(missing)}** next*` : "";
   }
 
   if (item.id === "signature_ride") {
     if (!snapshot.favorite_kart) {
       return "\n*Most used kart: None yet*";
     }
-    let count = Number(snapshot.favorite_kart_count || 0);
-    let unit = count === 1 ? "race" : "races";
-    return `\n*Most used kart: **${format_kart_name(snapshot.favorite_kart)}** (${format_number(count)} ${unit})*`;
+    return `\n*Most used kart: **${format_kart_name(snapshot.favorite_kart)}***`;
   }
 
   return "";
